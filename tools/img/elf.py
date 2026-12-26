@@ -149,3 +149,126 @@ def build_elf64(
     out.extend(b"\x00" * (shdr_off - len(out)))
     out.extend(shdrs)
     return bytes(out)
+
+
+def build_elf32(
+    image: bytes,
+    bss_size: int,
+    base_vaddr: int,
+    entry_offset: int,
+    relocs32: list[int],
+    symbols: dict[str, int],
+    machine: int = EM_88K,
+    big_endian: bool = True,
+) -> bytes:
+    """Emit a static ELF32 executable with base_vaddr applied to all relocs32."""
+    end = ">" if big_endian else "<"
+    ei_data = 2 if big_endian else 1
+
+    buf = bytearray(image)
+    for off in relocs32:
+        (val,) = struct.unpack_from(end + "I", buf, off)
+        struct.pack_into(end + "I", buf, off, (val + base_vaddr) & 0xffffffff)
+
+    file_off = 0x1000
+    filesz = len(buf)
+    memsz = filesz + bss_size
+
+    strtab = bytearray(b"\x00")
+    symtab = bytearray(16)  # null symbol entry
+    for name, off in sorted(symbols.items(), key=lambda kv: kv[1]):
+        if name.startswith("."):
+            continue
+        name_off = len(strtab)
+        strtab.extend(name.encode("ascii") + b"\x00")
+        st_info = (1 << 4) | 0
+        st_value = (base_vaddr + off) & 0xffffffff
+        symtab.extend(struct.pack(end + "IIIBBH", name_off, st_value, 0, st_info, 0, 1))
+
+    shstrtab = bytearray(b"\x00")
+    sh_names: dict[str, int] = {}
+    for sname in (".text", ".strtab", ".symtab", ".shstrtab"):
+        sh_names[sname] = len(shstrtab)
+        shstrtab.extend(sname.encode("ascii") + b"\x00")
+
+    def align4(n: int) -> int:
+        return (n + 3) & ~3
+
+    strtab_off = align4(file_off + filesz)
+    symtab_off = align4(strtab_off + len(strtab))
+    shstrtab_off = align4(symtab_off + len(symtab))
+    shdr_off = align4(shstrtab_off + len(shstrtab))
+
+    e_ident = struct.pack(
+        "16B",
+        0x7f, ord("E"), ord("L"), ord("F"),
+        1,        # ELFCLASS32
+        ei_data,
+        1,
+        0, 0, 0, 0, 0, 0, 0, 0, 0,
+    )
+    ehdr = e_ident + struct.pack(
+        end + "HHIIIIIHHHHHH",
+        2,          # ET_EXEC
+        machine,
+        1,
+        (base_vaddr + entry_offset) & 0xffffffff,
+        52,         # e_phoff
+        shdr_off,
+        0,
+        52,         # e_ehsize
+        32,         # e_phentsize
+        1,          # e_phnum
+        40,         # e_shentsize
+        5,          # e_shnum
+        4,          # e_shstrndx
+    )
+    phdr = struct.pack(
+        end + "IIIIIIII",
+        1,          # PT_LOAD
+        file_off,
+        base_vaddr & 0xffffffff,
+        base_vaddr & 0xffffffff,
+        filesz,
+        memsz,
+        7,          # PF_R|PF_W|PF_X
+        0x1000,
+    )
+
+    shdrs = bytearray()
+    shdrs.extend(b"\x00" * 40)  # 0: SHT_NULL
+    shdrs.extend(struct.pack(
+        end + "IIIIIIIIII",
+        sh_names[".text"], 1, 7, base_vaddr & 0xffffffff,
+        file_off, filesz, 0, 0, 16, 0,
+    ))
+    shdrs.extend(struct.pack(
+        end + "IIIIIIIIII",
+        sh_names[".strtab"], 3, 0, 0,
+        strtab_off, len(strtab), 0, 0, 1, 0,
+    ))
+    shdrs.extend(struct.pack(
+        end + "IIIIIIIIII",
+        sh_names[".symtab"], 2, 0, 0,
+        symtab_off, len(symtab), 2, 1, 4, 16,
+    ))
+    shdrs.extend(struct.pack(
+        end + "IIIIIIIIII",
+        sh_names[".shstrtab"], 3, 0, 0,
+        shstrtab_off, len(shstrtab), 0, 0, 1, 0,
+    ))
+
+    out = bytearray()
+    out.extend(ehdr)
+    out.extend(phdr)
+    out.extend(b"\x00" * (file_off - len(out)))
+    out.extend(buf)
+    out.extend(b"\x00" * (strtab_off - len(out)))
+    out.extend(strtab)
+    out.extend(b"\x00" * (symtab_off - len(out)))
+    out.extend(symtab)
+    out.extend(b"\x00" * (shstrtab_off - len(out)))
+    out.extend(shstrtab)
+    out.extend(b"\x00" * (shdr_off - len(out)))
+    out.extend(shdrs)
+    return bytes(out)

@@ -248,6 +248,7 @@ def _emit_func(fn: IRFunc, uid: list[int]) -> list[str]:
             out.append(f"\tbne\t$1, {ins.extra}")
         elif op == "call_direct":
             args = ins.a
+            callee_name = ins.extra[0] if isinstance(ins.extra, tuple) else ins.extra
             extra_stack = max(0, len(args) - 6) * 8
             if extra_stack:
                 extra_stack = (extra_stack + 15) & ~15
@@ -260,7 +261,7 @@ def _emit_func(fn: IRFunc, uid: list[int]) -> list[str]:
                 else:
                     out.append(f"\tldq\t$1, {off}($30)")
                     out.append(f"\tstq\t$1, {(ai - 6) * 8}($30)")
-            out.append(f"\tbsr\t$26, {ins.extra}")
+            out.append(f"\tbsr\t$26, {callee_name}")
             if extra_stack:
                 out.append(f"\tlda\t$30, {extra_stack}($30)")
             _reload_gp(out, uid)

@@ -339,16 +339,16 @@ class IRBuilder:
             self.emit(ir_op, dst=t, a=a, b=b)
             return t, u64
         if isinstance(e, P.CallExpr):
-            arg_temps = [self.emit_rval(arg)[0] for arg in e.args]
+            arg_vals = [self.emit_rval(arg) for arg in e.args]
+            arg_temps = [t for t, _ in arg_vals]
+            arg_sizes = [ty.size for _, ty in arg_vals]
             res = self.new_temp()
             if isinstance(e.callee, P.VarExpr) and e.callee.name not in self.var_info:
-                # Direct function call
                 ret_ty = self.func_rets.get(e.callee.name, u64)
-                self.emit("call_direct", dst=res, a=arg_temps, extra=e.callee.name)
+                self.emit("call_direct", dst=res, a=arg_temps, b=arg_sizes, extra=(e.callee.name, ret_ty.size))
                 return res, ret_ty
-            # Indirect call through function pointer
             fn_ptr, fn_ty = self.emit_rval(e.callee)
             ret_ty = fn_ty.ret_type if (fn_ty.kind == "funcptr" and fn_ty.ret_type) else u64
-            self.emit("call_indirect", dst=res, a=fn_ptr, b=arg_temps)
+            self.emit("call_indirect", dst=res, a=fn_ptr, b=arg_temps, extra=(arg_sizes, ret_ty.size))
             return res, ret_ty
         raise ValueError(f"unsupported expression: {e}")
