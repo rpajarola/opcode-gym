@@ -1,198 +1,292 @@
 arch: mips
 manuals:
-  r3000: "Kane & Heinrich, MIPS RISC Architecture (R2000/R3000/R4000)"
-  r4000: "MIPS R4000 Microprocessor User's Manual (2nd ed.)"
+  r3000: "IDT R30xx Family Software Reference Manual, Rev. 1.0 (1994)"
+  isa32: "MIPS IV Instruction Set, Rev. 3.2 (MIPS Technologies, 1995)"
+  r4600: "IDT R4600/R4700 Orion Microprocessor User's Manual"
 
 items:
   # --- CPU / FPU identification ---
   mips.inst.mfc0_prid:
     kind: instruction
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: priv
-    spec: "r3000 §6.3 (CP0 PRId $15, CP1 FCR0 $0)"
+    spec: "r3000 §3.1 (CP0 PRId $15, CP1 FCR0 $0)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [cpu.detect]
     verified_hw: []
 
-  # --- Integer ALU ---
+  # --- MIPS I Integer ALU (ISA Table A-8, A-9) ---
   mips.inst.addu_subu:
     kind: instruction
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: user
-    spec: "r3000 §A.2"
+    spec: "isa32 Table A-8/A-9 (addu, subu, addiu)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.alu.addu, int.alu.subu, int.alu.addiu]
     verified_hw: []
 
   mips.inst.add_sub:
     kind: instruction
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: user
-    spec: "r3000 §A.2 (trapping signed add/addi/sub)"
+    spec: "isa32 Table A-8/A-9 (trapping signed add, addi, sub)"
     coverage: { normal: tested, edge: tested, trap: tested }
-    tests: [int.alu.add, int.alu.sub, trap.core.add_ovf, trap.core.addi_ovf, trap.core.sub_ovf]
+    tests: [int.alu.add, int.alu.addi, int.alu.sub, trap.core.add_ovf, trap.core.addi_ovf, trap.core.sub_ovf]
     verified_hw: []
-    notes: "Directly exercises gxemul PLAN.md X.9 (signed overflow exceptions)."
+    notes: "Verifies both non-overflowing arithmetic and ExcCode 12 (Ov) traps."
 
   mips.inst.slt:
     kind: instruction
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: user
-    spec: "r3000 §A.2 (slt, sltu, slti, sltiu)"
+    spec: "isa32 Table A-8/A-9 (slt, sltu, slti, sltiu)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.alu.slt, int.alu.sltu, int.alu.slti, int.alu.sltiu]
     verified_hw: []
 
-  # --- Logic & Shift ---
+  # --- MIPS I Logic & Shift (ISA Table A-8..A-10) ---
   mips.inst.logic:
     kind: instruction
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: user
-    spec: "r3000 §A.2 (and, or, xor, nor, andi, ori, xori, lui)"
+    spec: "isa32 Table A-8/A-9 (and, or, xor, nor, andi, ori, xori, lui)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.logic.and, int.logic.or, int.logic.xor, int.logic.nor, int.logic.andi, int.logic.ori, int.logic.xori, int.logic.lui]
     verified_hw: []
 
   mips.inst.shift:
     kind: instruction
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: user
-    spec: "r3000 §A.2 (sll, srl, sra, sllv, srlv, srav)"
+    spec: "isa32 Table A-10 (sll, srl, sra, sllv, srlv, srav)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.shift.sll, int.shift.srl, int.shift.sra, int.shift.sllv, int.shift.srlv, int.shift.srav]
     verified_hw: []
 
-  # --- Multiply / Divide ---
+  # --- MIPS I Multiply / Divide (ISA Table A-11) ---
   mips.inst.muldiv:
     kind: instruction
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: user
-    spec: "r3000 §A.2 (mult, multu, div, divu, mfhi, mflo, mthi, mtlo)"
+    spec: "isa32 Table A-11 (mult, multu, div, divu, mfhi, mflo, mthi, mtlo)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.muldiv.mult, int.muldiv.multu, int.muldiv.div, int.muldiv.divu, int.muldiv.mthi_lo]
     verified_hw: []
 
-  # --- Memory ---
+  # --- MIPS I Memory (ISA Table A-3, A-4) ---
   mips.inst.loadstore:
     kind: instruction
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: user
-    spec: "r3000 §A.2 (lb, lbu, lh, lhu, lw, sb, sh, sw)"
+    spec: "isa32 Table A-3 (lb, lbu, lh, lhu, lw, sb, sh, sw; AdEL/AdES traps)"
     coverage: { normal: tested, edge: tested, trap: tested }
-    tests: [mem.loadstore.lb, mem.loadstore.lbu, mem.loadstore.lh, mem.loadstore.lhu, mem.loadstore.lw, mem.loadstore.sh_sb, trap.core.unalign_lw]
+    tests: [mem.loadstore.lb, mem.loadstore.lbu, mem.loadstore.lh, mem.loadstore.lhu, mem.loadstore.lw, mem.loadstore.sh_sb, trap.core.unalign_lw, trap.core.unalign_lh, trap.core.unalign_sw, trap.core.unalign_sh]
     verified_hw: []
 
   mips.inst.unalign_lr:
     kind: instruction
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: user
-    spec: "r3000 §A.2 (lwl, lwr, swl, swr — endian-sensitive!)"
+    spec: "isa32 §A.2.1.2, Table A-4 (lwl, lwr, swl, swr — all 4 alignments, partial merge, back-to-back)"
     coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [mem.loadstore.lwl_lwr, mem.loadstore.swl_swr]
+    tests: [mem.loadstore.lwl_lwr, mem.loadstore.swl_swr, mem.loadstore.lwl_partial, mem.loadstore.lwr_partial]
     verified_hw: []
     notes: "Tested in both big-endian (SGI Indigo) and little-endian (DECstation 3100/5000)."
 
-  mips.inst.ll_sc:
-    kind: instruction
-    variants: [r4000, r4400]
-    mode: user
-    spec: "r4000 §A.2 (MIPS II+ ll/sc)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
-    verified_hw: []
-
-  # --- Control Flow ---
+  # --- MIPS I Control Flow (ISA Table A-12..A-15) ---
   mips.inst.branches:
     kind: instruction
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: user
-    spec: "r3000 §A.2 (beq, bne, blez, bgtz, bltz, bgez, bgezal, jalr, delay slots)"
+    spec: "isa32 Table A-13..A-15 (beq, bne, blez, bgtz, bltz, bgez, bltzal, bgezal, jr, jalr, delay slots)"
     coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [flow.branch.cond, flow.branch.delay_slot, flow.branch.jalr]
+    tests: [flow.branch.cond, flow.branch.beq_bne, flow.branch.al_link, flow.branch.delay_slot, flow.branch.jalr]
+    verified_hw: []
+    notes: "Verifies BLTZAL/BGEZAL write $ra=PC+8 even when not taken; region J/JAL omitted to stay PIC."
+
+  # --- MIPS I Floating Point (CP1, ISA Table B-5..B-16) ---
+  mips.inst.fp_transfer_fcsr:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400, r4600]
+    mode: user
+    spec: "isa32 Table B-7, B-13, §B.5 (mfc1, mtc1, cfc1/ctc1 FCR31 RM/flags, mov.s/d)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.ieee.mtc1_mfc1, fp.ieee.mov, fp.ieee.fcsr_rm]
     verified_hw: []
 
-  # --- Floating Point (CP1) ---
   mips.inst.fp_arith:
     kind: instruction
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: user
-    spec: "r3000 §7 (add/sub/mul/div/abs/neg .s and .d)"
+    spec: "isa32 Table B-8 (add, sub, mul, div, abs, neg .s and .d)"
     coverage: { normal: tested, edge: partial, trap: untested }
     tests: [fp.ieee.add_s, fp.ieee.sub_s, fp.ieee.mul_s, fp.ieee.div_s, fp.ieee.add_d, fp.ieee.sub_d, fp.ieee.mul_d, fp.ieee.div_d, fp.ieee.abs_neg]
     verified_hw: []
 
   mips.inst.fp_cmp_cvt:
     kind: instruction
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: user
-    spec: "r3000 §7 (cvt.d.s, cvt.s.d, cvt.d.w, trunc.w.d, c.eq/c.lt/c.le, bc1t/bc1f)"
-    coverage: { normal: tested, edge: partial, trap: untested }
-    tests: [fp.ieee.cvt, fp.ieee.cmp]
+    spec: "isa32 Table B-8, B-11, B-16 (cvt.s.d/d.s/s.w/d.w/w.s/w.d, c.eq/lt/le/un .s/.d, bc1t/bc1f)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [fp.ieee.cvt, fp.ieee.cmp, fp.ieee.bc1f]
     verified_hw: []
 
-  # --- MIPS III 64-bit ---
-  mips.inst.mips3_64bit:
+  # --- MIPS II Extensions (R4000 / R4400 / R4600+) ---
+  mips.inst.mips2_branch_likely:
     kind: instruction
-    variants: [r4000, r4400]
+    variants: [r4000, r4400, r4600]
     mode: user
-    spec: "r4000 §A.2 (daddu, dsubu, dsll, dsrl, dsra, ld, sd)"
-    coverage: { normal: tested, edge: partial, trap: untested }
-    tests: [int.mips3.daddu, int.mips3.dsll32]
+    spec: "isa32 Table A-14/A-15/B-16 (beql, bnel, blezl, bgtzl, bltzl, bgezl, bc1tl, bc1fl delay-slot nullification)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [mips2.core.branch_likely]
+    verified_hw: []
+
+  mips.inst.mips2_traps:
+    kind: instruction
+    variants: [r4000, r4400, r4600]
+    mode: user
+    spec: "isa32 Table A-17/A-18 (tge/tgeu/tlt/tltu/teq/tne, tgei/tlti/teqi/tnei -> ExcCode 13 Tr)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [mips2.core.trap_notaken, trap.mips2.teq, trap.mips2.tlti]
+    verified_hw: []
+
+  mips.inst.ll_sc:
+    kind: instruction
+    variants: [r4000, r4400, r4600]
+    mode: user
+    spec: "isa32 Table A-5, A-19 (MIPS II ll, sc, sync)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [mips2.core.ll_sc, mips2.core.sync]
+    verified_hw: []
+
+  mips.inst.mips2_fpu:
+    kind: instruction
+    variants: [r4000, r4400, r4600]
+    mode: user
+    spec: "isa32 Table B-5, B-8, B-12 (ldc1, sdc1, sqrt.s/d, round.w, trunc.w, ceil.w, floor.w)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [mips2.core.ldc1_sdc1, mips2.core.sqrt, mips2.core.dir_cvt_w]
+    verified_hw: []
+
+  # --- MIPS III 64-bit Extensions (R4000 / R4400 / R4600) ---
+  mips.inst.mips3_alu_shift:
+    kind: instruction
+    variants: [r4000, r4400, r4600]
+    mode: user
+    spec: "isa32 Table A-8..A-10 (dadd/daddu/dsub/dsubu/daddi/daddiu, dsll/dsrl/dsra/32/v)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [int.mips3.alu, int.mips3.shift, trap.mips3.dadd_ovf, trap.mips3.dsub_ovf]
     verified_hw: []
     notes: "Gated on CAP_MIPS_III (PRId Imp >= 4); skipped on R2000/R3000."
 
-  # --- Architectural behaviors ---
+  mips.inst.mips3_muldiv:
+    kind: instruction
+    variants: [r4000, r4400, r4600]
+    mode: user
+    spec: "isa32 Table A-11 (dmult, dmultu, ddiv, ddivu)"
+    coverage: { normal: tested, edge: partial, trap: n/a }
+    tests: [int.mips3.muldiv]
+    verified_hw: []
+
+  mips.inst.mips3_mem:
+    kind: instruction
+    variants: [r4000, r4400, r4600]
+    mode: user
+    spec: "isa32 Table A-3..A-5 (lwu, ld, sd, ldl/ldr, sdl/sdr, lld/scd)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [int.mips3.mem]
+    verified_hw: []
+
+  mips.inst.mips3_fpu:
+    kind: instruction
+    variants: [r4000, r4400, r4600]
+    mode: user
+    spec: "isa32 Table B-7, B-11, B-12 (dmfc1/dmtc1, cvt.l, cvt.s/d.l, round/trunc/ceil/floor.l)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  # --- MIPS IV Extensions (R8000 / R10000) ---
+  mips.inst.mips4:
+    kind: instruction
+    variants: [r10000]
+    mode: user
+    spec: "isa32 Table A-20..A-22, B-6, B-9..B-10, B-14..B-15 (movn/movz, pref, madd/msub, recip/rsqrt, cc0..7)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  # --- Architectural Behaviors ---
   mips.behav.r0_zero_sink:
     kind: behavior
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: user
     spec: "r3000 §2.2"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [arch.edge.r0_sink]
     verified_hw: []
 
-  mips.behav.trap_syscall_break:
+  mips.behav.legacy_nan_ieee:
     kind: behavior
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
+    mode: user
+    spec: "isa32 Table B-2/B-3 (MIPS legacy QNaN b1=0, SNaN b1=1, canonical QNaN 0x7fbfffff / 0x7ff7ffffffffffff)"
+    coverage: { normal: tested, edge: partial, trap: untested }
+    tests: [fp.ieee.nan_inf]
+    verified_hw: []
+
+  mips.behav.trap_syscall_break_ri:
+    kind: behavior
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: priv
-    spec: "r3000 §5.3 (ExcCode 8 Sys, 9 Bp, 10 RI)"
-    coverage: { normal: tested, edge: partial, trap: tested }
-    tests: [trap.core.break, trap.core.syscall]
+    spec: "r3000 §4 (ExcCode 8 Sys, 9 Bp, 10 RI)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [trap.core.break, trap.core.syscall, trap.core.ri]
+    verified_hw: []
+
+  mips.behav.delay_slot_bd_epc:
+    kind: behavior
+    variants: [r2000, r3000, r4000, r4400, r4600]
+    mode: priv
+    spec: "r3000 §4 (Cause.BD bit 31 = 1 & EPC pointing to branch when delay slot faults)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
     verified_hw: []
 
   mips.behav.r3000_load_delay:
     kind: behavior
     variants: [r2000, r3000]
     mode: user
-    spec: "r3000 §2.5 (load delay slot exposes old value on R2000/R3000, interlocked on R4000+)"
+    spec: "r3000 §1.3, isa32 §A.2.1.1 (load delay slot exposes old value on R2000/R3000, interlocked on R4000+)"
     coverage: { normal: untested, edge: untested, trap: n/a }
     tests: []
     verified_hw: []
     notes: "Classic R2000/R3000 vs R4000 silicon difference — verify on DECstation 3100 and SGI Indigo."
 
-  mips.behav.delay_slot_bd_epc:
+  mips.behav.cop1_unusable:
     kind: behavior
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: priv
-    spec: "r3000 §5.3 (Cause.BD bit & EPC pointing to branch when delay slot faults)"
+    spec: "r3000 §4 (Status.CU1=0 -> CpU ExcCode 11 with Cause.CE=1)"
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []
 
   mips.behav.tlb_3k_vs_4k:
     kind: behavior
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: priv
-    spec: "r3000 §4, r4000 §4 (R3000 vs R4000 TLB refill/invalid/mod)"
+    spec: "r3000 §6, r4600 (R3000 vs R4000 TLB refill/invalid/mod)"
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []
 
   mips.behav.cache_smc:
     kind: behavior
-    variants: [r2000, r3000, r4000, r4400]
+    variants: [r2000, r3000, r4000, r4400, r4600]
     mode: priv
-    spec: "r3000 §5, r4000 CACHE op / self-modifying code"
+    spec: "r3000 §5, r4600 CACHE op / self-modifying code"
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []

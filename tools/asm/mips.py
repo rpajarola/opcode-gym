@@ -103,12 +103,20 @@ I_ALU_OPS = {
     "daddi": 0x18, "daddiu": 0x19,
 }
 
+# SPECIAL (op=0): conditional traps rs, rt (MIPS II)
+TRAP_R_OPS = {
+    "tge": 0x30, "tgeu": 0x31, "tlt": 0x32, "tltu": 0x33, "teq": 0x34, "tne": 0x36,
+}
+
 # Memory I-type: op rt, off(rs)
 MEM_OPS = {
+    "ldl": 0x1a, "ldr": 0x1b,
     "lb": 0x20, "lh": 0x21, "lwl": 0x22, "lw": 0x23,
     "lbu": 0x24, "lhu": 0x25, "lwr": 0x26, "lwu": 0x27,
     "sb": 0x28, "sh": 0x29, "swl": 0x2a, "sw": 0x2b,
-    "swr": 0x2e, "ll": 0x30, "ld": 0x37, "sc": 0x38, "sd": 0x3f,
+    "sdl": 0x2c, "sdr": 0x2d, "swr": 0x2e,
+    "ll": 0x30, "lld": 0x34, "ld": 0x37,
+    "sc": 0x38, "scd": 0x3c, "sd": 0x3f,
 }
 
 FP_MEM_OPS = {
@@ -116,19 +124,31 @@ FP_MEM_OPS = {
 }
 
 # Branches: rs, rt, target (or rs, target)
-BR_2R_OPS = {"beq": 0x04, "bne": 0x05}
-BR_1R_OPS = {"blez": 0x06, "bgtz": 0x07}
-REGIMM_OPS = {"bltz": 0x00, "bgez": 0x01, "bltzal": 0x10, "bgezal": 0x11}
+BR_2R_OPS = {"beq": 0x04, "bne": 0x05, "beql": 0x14, "bnel": 0x15}
+BR_1R_OPS = {"blez": 0x06, "bgtz": 0x07, "blezl": 0x16, "bgtzl": 0x17}
+REGIMM_OPS = {
+    "bltz": 0x00, "bgez": 0x01, "bltzl": 0x02, "bgezl": 0x03,
+    "bltzal": 0x10, "bgezal": 0x11, "bltzall": 0x12, "bgezall": 0x13,
+}
+REGIMM_TRAP_OPS = {
+    "tgei": 0x08, "tgeiu": 0x09, "tlti": 0x0a, "tltiu": 0x0b, "teqi": 0x0c, "tnei": 0x0e,
+}
 
-# CP1 Floating point (op=0x11, fmt: s=16, d=17, w=20)
-FP_FMT = {"s": 16, "d": 17, "w": 20}
+# CP1 Floating point (op=0x11, fmt: s=16, d=17, w=20, l=21)
+FP_FMT = {"s": 16, "d": 17, "w": 20, "l": 21}
 FP_3 = {"add": 0x00, "sub": 0x01, "mul": 0x02, "div": 0x03}
 FP_2 = {
     "sqrt": 0x04, "abs": 0x05, "mov": 0x06, "neg": 0x07,
+    "round.l": 0x08, "trunc.l": 0x09, "ceil.l": 0x0a, "floor.l": 0x0b,
     "round.w": 0x0c, "trunc.w": 0x0d, "ceil.w": 0x0e, "floor.w": 0x0f,
-    "cvt.s": 0x20, "cvt.d": 0x21, "cvt.w": 0x24,
+    "cvt.s": 0x20, "cvt.d": 0x21, "cvt.w": 0x24, "cvt.l": 0x25,
 }
-FP_CMP = {"c.eq": 0x32, "c.olt": 0x34, "c.ult": 0x35, "c.ole": 0x36, "c.ule": 0x37, "c.lt": 0x3c, "c.le": 0x3e}
+FP_CMP = {
+    "c.f": 0x30, "c.un": 0x31, "c.eq": 0x32, "c.ueq": 0x33,
+    "c.olt": 0x34, "c.ult": 0x35, "c.ole": 0x36, "c.ule": 0x37,
+    "c.sf": 0x38, "c.ngle": 0x39, "c.seq": 0x3a, "c.ngl": 0x3b,
+    "c.lt": 0x3c, "c.nge": 0x3d, "c.le": 0x3e, "c.ngt": 0x3f,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -553,6 +573,8 @@ class MipsAssembler:
             return [enc_r(0, 0, parse_gpr(args[1]), parse_gpr(args[0]), sa, SHIFT_IMM_OPS[mnem])]
         if mnem in MULDIV_OPS:
             return [enc_r(0, parse_gpr(args[0]), parse_gpr(args[1]), 0, 0, MULDIV_OPS[mnem])]
+        if mnem in TRAP_R_OPS:
+            return [enc_r(0, parse_gpr(args[0]), parse_gpr(args[1]), 0, 0, TRAP_R_OPS[mnem])]
         if mnem == "mfhi":
             return [enc_r(0, 0, 0, parse_gpr(args[0]), 0, 0x10)]
         if mnem == "mthi":
@@ -615,6 +637,9 @@ class MipsAssembler:
             target, _ = _eval_expr(args[1], symbols, local_labels, cur_pos)
             disp = (target - (cur_pos + 4)) >> 2
             return [enc_i(0x01, parse_gpr(args[0]), REGIMM_OPS[mnem], disp)]
+        if mnem in REGIMM_TRAP_OPS:
+            imm, _ = _eval_expr(args[1], symbols, local_labels, cur_pos)
+            return [enc_i(0x01, parse_gpr(args[0]), REGIMM_TRAP_OPS[mnem], imm)]
 
         # CP0
         if mnem == "mfc0":
@@ -629,8 +654,12 @@ class MipsAssembler:
         # CP1 moves & branches
         if mnem == "mfc1":
             return [enc_r(0x11, 0x00, parse_gpr(args[0]), parse_fpr(args[1]), 0, 0)]
+        if mnem == "dmfc1":
+            return [enc_r(0x11, 0x01, parse_gpr(args[0]), parse_fpr(args[1]), 0, 0)]
         if mnem == "mtc1":
             return [enc_r(0x11, 0x04, parse_gpr(args[0]), parse_fpr(args[1]), 0, 0)]
+        if mnem == "dmtc1":
+            return [enc_r(0x11, 0x05, parse_gpr(args[0]), parse_fpr(args[1]), 0, 0)]
         if mnem == "cfc1":
             return [enc_r(0x11, 0x02, parse_gpr(args[0]), parse_gpr(args[1]), 0, 0)]
         if mnem == "ctc1":
@@ -643,6 +672,14 @@ class MipsAssembler:
             target, _ = _eval_expr(args[0], symbols, local_labels, cur_pos)
             disp = (target - (cur_pos + 4)) >> 2
             return [enc_i(0x11, 0x08, 0x01, disp)]
+        if mnem == "bc1fl":
+            target, _ = _eval_expr(args[0], symbols, local_labels, cur_pos)
+            disp = (target - (cur_pos + 4)) >> 2
+            return [enc_i(0x11, 0x08, 0x02, disp)]
+        if mnem == "bc1tl":
+            target, _ = _eval_expr(args[0], symbols, local_labels, cur_pos)
+            disp = (target - (cur_pos + 4)) >> 2
+            return [enc_i(0x11, 0x08, 0x03, disp)]
 
         # CP1 arithmetic / convert / compare (e.g., add.d, cvt.d.w, c.lt.d)
         if "." in mnem:

@@ -17,7 +17,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from gen.corpus import MASK32, MASK64, f32_bits, f64_bits, int32_values, sext
-from gen.fpmodel import RND_NORMAL, ieee_arith_alpha, ieee_t_decode
+from gen.fpmodel import RND_CHOPPED, RND_MINUS, RND_NORMAL, RND_PLUS, ieee_arith_alpha, ieee_t_decode, round_to_int
 from tools.asm.mips import MipsAssembler
 from tools.coverage import compute_counts, load_coverage
 
@@ -25,6 +25,7 @@ from tools.coverage import compute_counts, load_coverage
 CAP_MIPS_BASE = 1 << 0
 CAP_MIPS_FPU = 1 << 1
 CAP_MIPS_III = 1 << 2
+CAP_MIPS_II = 1 << 3
 CAP_MIPS_TRAPS = 1 << 7
 
 # OG_TRAP_* constants (matching core/harness.h)
@@ -224,11 +225,11 @@ mips_detect_priv:
 	srl	$t5, $t0, 8
 	andi	$t5, $t5, 0xff			/* Imp = PRId<15:8> */
 
-	/* Imp >= 4 implies MIPS III (R4000/R4400/R5000/R10000) */
+	/* Imp >= 4 implies MIPS II + MIPS III (R4000/R4400/R4600/R5000/R10000) */
 	sltiu	$t6, $t5, 4
 	bne	$t6, $zero, 2f
 	nop
-	ori	$t4, $t4, 4			/* CAP_MIPS_III */
+	ori	$t4, $t4, 0x0c			/* CAP_MIPS_III (4) | CAP_MIPS_II (8) */
 	addiu	$t3, $zero, 64
 	sw	$t3, 48 + LO_OFF($a0)		/* word_bits = 64 */
 2:
@@ -333,9 +334,10 @@ def build_mips_suite(big_endian: bool = True, seed: int = 0x30004400) -> tuple[s
             alu_cases.append(_case(tname, f"int.alu.{mnem}.{n}", spec, op, in0=a, in1=b, exp0=sem(a, b)))
             n += 1
 
-    # Immediate ALU
+    # Immediate ALU (including non-overflowing addi)
     for mnem, spec, imm, sem in [
         ("addiu", "mips.inst.addu_subu", -1234, lambda a: (a - 1234) & MASK32),
+        ("addi",  "mips.inst.add_sub",   -1234, lambda a: (a - 1234) & MASK32),
         ("slti",  "mips.inst.slt",       -10,   lambda a: 1 if sext(a, 32) < -10 else 0),
         ("sltiu", "mips.inst.slt",       -10,   lambda a: 1 if (a & MASK32) < ((-10) & MASK32) else 0),
     ]:
@@ -346,7 +348,8 @@ def build_mips_suite(big_endian: bool = True, seed: int = 0x30004400) -> tuple[s
             "\tlw\t$t0, 0 + LO_OFF($a0)", "\tnop", f"\t{ins}",
             "\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
         ])
-        for idx, a in enumerate([0, 10, (-11) & MASK32, (-10) & MASK32, 0x80000000, 0xffffffff]):
+        in_vals = [0, 10, (-11) & MASK32, (-10) & MASK32, 0xffffffff] if mnem == "addi" else [0, 10, (-11) & MASK32, (-10) & MASK32, 0x80000000, 0xffffffff]
+        for idx, a in enumerate(in_vals):
             alu_cases.append(_case(tname, f"int.alu.{mnem}.{idx}", spec, op, in0=a, in1=imm & 0xffff, exp0=sem(a)))
     sb.add_group("int.alu", CAP_MIPS_BASE, 0, 0, alu_cases)
 
@@ -517,10 +520,44 @@ def build_mips_suite(big_endian: bool = True, seed: int = 0x30004400) -> tuple[s
     ])
     mem_cases.append(_case("thk_swl_swr", "mem.loadstore.swl_swr.0", "mips.inst.unalign_lr",
                            enc(f"swl $t1, {49 if big_endian else 52}($t0)"), exp0=0xaabbccdd))
+
+    # Individual lwl / lwr at all 4 byte alignments (verifying partial register byte preservation!)
+    lwl_exps = [0x11223344, 0x223344dd, 0x3344ccdd, 0x44bbccdd] if big_endian else [0x44bbccdd, 0x3344ccdd, 0x223344dd, 0x11223344]
+    lwr_exps = [0xaabbcc11, 0xaabb1122, 0xaa112233, 0x11223344] if big_endian else [0x11223344, 0xaa112233, 0xaabb1122, 0xaabbcc11]
+    for mnem, exps in [("lwl", lwl_exps), ("lwr", lwr_exps)]:
+        for off in range(4):
+            tname = f"thk_{mnem}_p{off}"
+            ins = f"{mnem} $t2, {64 + off}($t0)"
+            sb.add_thunk(tname, [
+                "\tlw\t$t0, 40 + LO_OFF($a0)", "\tnop",
+                "\tld32\t$t1, 0x11223344", "\tsw\t$t1, 64($t0)",
+                "\tld32\t$t2, 0xaabbccdd",
+                f"\t{ins}", "\tnop",
+                "\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+            ])
+            mem_cases.append(_case(tname, f"mem.loadstore.{mnem}_partial.{off}", "mips.inst.unalign_lr",
+                                   enc(ins), in0=0x11223344, in1=off, exp0=exps[off]))
     sb.add_group("mem.loadstore", CAP_MIPS_BASE, 0, 0, mem_cases)
 
-    # 6. Branches, delay slots, jalr
+    # 6. Branches (beq, bne, blez, bgtz, bltz, bgez, bltzal, bgezal, delay slots, jalr)
     br_cases = []
+    for mnem, pred in [
+        ("beq", lambda a, b: (a & MASK32) == (b & MASK32)),
+        ("bne", lambda a, b: (a & MASK32) != (b & MASK32)),
+    ]:
+        tname = f"thk_br2_{mnem}"
+        sb.add_thunk(tname, [
+            "\tlw\t$t0, 0 + LO_OFF($a0)", "\tlw\t$t1, 8 + LO_OFF($a0)", "\tnop",
+            "\taddiu\t$t2, $zero, 1",
+            f"\t{mnem}\t$t0, $t1, 1f", "\tnop",
+            "\tmove\t$t2, $zero",
+            "1:\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+        ])
+        op = enc(f"{mnem} $t0, $t1, .")
+        for idx, (a, b) in enumerate([(0, 0), (5, 5), (5, 6), (0xffffffff, 0xffffffff), (0x80000000, 0)]):
+            br_cases.append(_case(tname, f"flow.branch.beq_bne.{mnem}.{idx}", "mips.inst.branches",
+                                  op, in0=a, in1=b, exp0=1 if pred(a, b) else 0))
+
     for mnem, pred in [
         ("blez", lambda a: sext(a, 32) <= 0),
         ("bgtz", lambda a: sext(a, 32) > 0),
@@ -538,6 +575,31 @@ def build_mips_suite(big_endian: bool = True, seed: int = 0x30004400) -> tuple[s
         op = enc(f"{mnem} $t0, .")
         for idx, a in enumerate([0, 1, 0x7fffffff, 0x80000000, 0xffffffff]):
             br_cases.append(_case(tname, f"flow.branch.cond.{mnem}.{idx}", "mips.inst.branches", op, in0=a, exp0=1 if pred(a) else 0))
+
+    # BLTZAL / BGEZAL: MIPS ISA mandates $ra = PC + 8 EVEN WHEN NOT TAKEN!
+    for mnem, pred in [("bltzal", lambda a: sext(a, 32) < 0), ("bgezal", lambda a: sext(a, 32) >= 0)]:
+        tname = f"thk_br_{mnem}"
+        sb.add_thunk(tname, [
+            "\taddiu\t$sp, $sp, -16", "\tsw\t$ra, 0($sp)",
+            "\tlw\t$t0, 0 + LO_OFF($a0)", "\tnop",
+            "\tbal\t1f", "\tnop",
+            "1:\taddiu\t$t3, $ra, 20",   # expected $ra = addr of label 3f (5 insns after 1b)
+            "\tmove\t$t2, $zero",
+            "\tmove\t$ra, $zero",        # clear $ra before branch-and-link
+            f"\t{mnem}\t$t0, 2f", "\tnop",
+            "3:\tb\t4f", "\tnop",
+            "2:\taddiu\t$t2, $zero, 1",
+            "4:\tsubu\t$t4, $ra, $t3",   # MUST be 0 (link written whether taken or not!)
+            "\tsltiu\t$t4, $t4, 1",      # 1 if link matched, 0 otherwise
+            "\tsll\t$t4, $t4, 4",
+            "\tor\t$t2, $t2, $t4",       # (link_ok << 4) | taken
+            "\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t2, 24 + LO_OFF($a0)",
+            "\tlw\t$ra, 0($sp)", "\tnop", "\taddiu\t$sp, $sp, 16", "\tjr\t$ra", "\tnop",
+        ])
+        op = enc(f"{mnem} $t0, .")
+        for idx, a in enumerate([0, 5, (-5) & MASK32]):
+            br_cases.append(_case(tname, f"flow.branch.al_link.{mnem}.{idx}", "mips.inst.branches",
+                                  op, in0=a, exp0=(1 << 4) | (1 if pred(a) else 0)))
 
     sb.add_thunk("thk_br_delay", [
         "\taddiu\t$t2, $zero, 10",
@@ -612,52 +674,360 @@ def build_mips_suite(big_endian: bool = True, seed: int = 0x30004400) -> tuple[s
     fp_cases.append(_case("thk_fp_abs_neg", "fp.ieee.abs_neg.1", "mips.inst.fp_arith",
                           enc("neg.d $f4, $f2"), in0=f64_bits(7.25), exp0=f64_bits(-7.25)))
 
-    sb.add_thunk("thk_fp_cvt_dw", [
+    sb.add_thunk("thk_fp_abs_neg_s", [
         "\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tnop",
-        "\tcvt.d.w\t$f2, $f0",
+        "\tabs.s\t$f2, $f0", "\tneg.s\t$f4, $f2",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tswc1\t$f4, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    fp_cases.append(_case("thk_fp_abs_neg_s", "fp.ieee.abs_neg.s.0", "mips.inst.fp_arith",
+                          enc("abs.s $f2, $f0"), in0=f32_bits(-3.5), exp0=f32_bits(-3.5)))
+
+    # MTC1 / MFC1 and MOV.S / MOV.D (non-arithmetic, safe on SNaN)
+    sb.add_thunk("thk_mtc1_mfc1", [
+        "\tlw\t$t0, 0 + LO_OFF($a0)", "\tnop",
+        "\tmtc1\t$t0, $f6", "\tnop",
+        "\tmfc1\t$t1, $f6", "\tnop",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t1, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    fp_cases.append(_case("thk_mtc1_mfc1", "fp.ieee.mtc1_mfc1.0", "mips.inst.fp_transfer_fcsr",
+                          enc("mtc1 $t0, $f6"), in0=0xdeadbeef, exp0=0xdeadbeef))
+
+    sb.add_thunk("thk_fp_mov_s", [
+        "\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tnop", "\tmov.s\t$f2, $f0",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tswc1\t$f2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_thunk("thk_fp_mov_d", [
+        "\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tlwc1\t$f1, 0 + HI_OFF($a0)", "\tnop",
+        "\tmov.d\t$f2, $f0",
         "\tswc1\t$f2, 24 + LO_OFF($a0)", "\tswc1\t$f3, 24 + HI_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    fp_cases.append(_case("thk_fp_mov_s", "fp.ieee.mov.0", "mips.inst.fp_transfer_fcsr",
+                          enc("mov.s $f2, $f0"), in0=0x7fc00001, exp0=0x7fc00001))  # MIPS SNaN!
+    fp_cases.append(_case("thk_fp_mov_d", "fp.ieee.mov.1", "mips.inst.fp_transfer_fcsr",
+                          enc("mov.d $f2, $f0"), in0=0x7ff8000000000001, exp0=0x7ff8000000000001))
+
+    # MIPS I conversions: cvt.d.w, cvt.s.w, cvt.s.d, cvt.d.s, cvt.w.s, cvt.w.d
+    sb.add_thunk("thk_fp_cvt_dw", [
+        "\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tnop", "\tcvt.d.w\t$f2, $f0",
+        "\tswc1\t$f2, 24 + LO_OFF($a0)", "\tswc1\t$f3, 24 + HI_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_thunk("thk_fp_cvt_sw", [
+        "\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tnop", "\tcvt.s.w\t$f2, $f0",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tswc1\t$f2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_thunk("thk_fp_cvt_sd", [
+        "\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tlwc1\t$f1, 0 + HI_OFF($a0)", "\tnop", "\tcvt.s.d\t$f2, $f0",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tswc1\t$f2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_thunk("thk_fp_cvt_ds", [
+        "\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tnop", "\tcvt.d.s\t$f2, $f0",
+        "\tswc1\t$f2, 24 + LO_OFF($a0)", "\tswc1\t$f3, 24 + HI_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_thunk("thk_fp_cvt_ws", [
+        "\tctc1\t$zero, $31", "\tnop",
+        "\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tnop", "\tcvt.w.s\t$f2, $f0",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tswc1\t$f2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_thunk("thk_fp_cvt_wd", [
+        "\tlw\t$t0, 8 + LO_OFF($a0)", "\tnop",
+        "\tctc1\t$t0, $31", "\tnop",
+        "\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tlwc1\t$f1, 0 + HI_OFF($a0)", "\tnop",
+        "\tcvt.w.d\t$f2, $f0",
+        "\tctc1\t$zero, $31", "\tnop",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tswc1\t$f2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
     ])
     fp_cases.append(_case("thk_fp_cvt_dw", "fp.ieee.cvt.0", "mips.inst.fp_cmp_cvt",
                           enc("cvt.d.w $f2, $f0"), in0=(-42) & MASK32, exp0=f64_bits(-42.0)))
+    fp_cases.append(_case("thk_fp_cvt_sw", "fp.ieee.cvt.sw.0", "mips.inst.fp_cmp_cvt",
+                          enc("cvt.s.w $f2, $f0"), in0=(-42) & MASK32, exp0=f32_bits(-42.0)))
+    fp_cases.append(_case("thk_fp_cvt_sd", "fp.ieee.cvt.sd.0", "mips.inst.fp_cmp_cvt",
+                          enc("cvt.s.d $f2, $f0"), in0=f64_bits(1.0 / 3.0), exp0=f32_bits(1.0 / 3.0)))
+    fp_cases.append(_case("thk_fp_cvt_ds", "fp.ieee.cvt.ds.0", "mips.inst.fp_cmp_cvt",
+                          enc("cvt.d.s $f2, $f0"), in0=f32_bits(-3.25), exp0=f64_bits(-3.25)))
+    fp_cases.append(_case("thk_fp_cvt_ws", "fp.ieee.cvt.ws.0", "mips.inst.fp_cmp_cvt",
+                          enc("cvt.w.s $f2, $f0"), in0=f32_bits(3.5), exp0=4))
+    # FCSR rounding modes on cvt.w.d (RM: 0=RN, 1=RZ, 2=RP, 3=RM)
+    for idx, (rm, fv, iv) in enumerate([
+        (0,  2.5,  2), (0,  3.5,  4), (0, -2.5, (-2) & MASK32),
+        (1,  2.9,  2), (1, -2.9, (-2) & MASK32),
+        (2,  2.1,  3), (2, -2.9, (-2) & MASK32),
+        (3,  2.9,  2), (3, -2.1, (-3) & MASK32),
+    ]):
+        fp_cases.append(_case("thk_fp_cvt_wd", f"fp.ieee.fcsr_rm.{idx}", "mips.inst.fp_transfer_fcsr",
+                              enc("cvt.w.d $f2, $f0"), in0=f64_bits(fv), in1=rm, exp0=iv))
 
-    sb.add_thunk("thk_fp_cmp_lt", [
+    # FP compares (.s and .d: c.eq, c.lt, c.le, c.un) + bc1t and bc1f
+    for cmpop, fmt, pairs in [
+        ("c.lt.d", "d", [(f64_bits(-1.0), f64_bits(2.0), 1), (f64_bits(3.0), f64_bits(2.0), 0)]),
+        ("c.eq.d", "d", [(f64_bits(-0.0), f64_bits(0.0), 1), (f64_bits(1.0), f64_bits(2.0), 0)]),
+        ("c.le.d", "d", [(f64_bits(2.0),  f64_bits(2.0), 1), (f64_bits(3.0), f64_bits(2.0), 0)]),
+        ("c.un.d", "d", [(0x7ff7ffffffffffff, f64_bits(1.0), 1), (f64_bits(1.0), f64_bits(2.0), 0)]),
+        ("c.lt.s", "s", [(f32_bits(-1.0), f32_bits(2.0), 1), (f32_bits(2.0), f32_bits(2.0), 0)]),
+        ("c.eq.s", "s", [(f32_bits(1.5),  f32_bits(1.5), 1), (f32_bits(1.5), f32_bits(2.5), 0)]),
+        ("c.le.s", "s", [(f32_bits(1.5),  f32_bits(1.5), 1), (f32_bits(3.5), f32_bits(1.5), 0)]),
+    ]:
+        tname = f"thk_fp_{_san(cmpop)}"
+        ld_seq = (
+            ["\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tlwc1\t$f1, 0 + HI_OFF($a0)",
+             "\tlwc1\t$f2, 8 + LO_OFF($a0)", "\tlwc1\t$f3, 8 + HI_OFF($a0)", "\tnop"]
+            if fmt == "d" else
+            ["\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tlwc1\t$f2, 8 + LO_OFF($a0)", "\tnop"]
+        )
+        sb.add_thunk(tname, ld_seq + [
+            f"\t{cmpop}\t$f0, $f2", "\tnop",
+            "\taddiu\t$t0, $zero, 1",
+            "\tbc1t\t1f", "\tnop",
+            "\tmove\t$t0, $zero",
+            "1:\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t0, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+        ])
+        for idx, (a, b, exp) in enumerate(pairs):
+            fp_cases.append(_case(tname, f"fp.ieee.cmp.{_san(cmpop)}.{idx}", "mips.inst.fp_cmp_cvt",
+                                  enc(f"{cmpop} $f0, $f2"), in0=a, in1=b, exp0=exp))
+
+    sb.add_thunk("thk_fp_bc1f", [
         "\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tlwc1\t$f1, 0 + HI_OFF($a0)",
         "\tlwc1\t$f2, 8 + LO_OFF($a0)", "\tlwc1\t$f3, 8 + HI_OFF($a0)", "\tnop",
-        "\tc.lt.d\t$f0, $f2", "\tnop",
+        "\tc.eq.d\t$f0, $f2", "\tnop",
         "\taddiu\t$t0, $zero, 1",
-        "\tbc1t\t1f", "\tnop",
+        "\tbc1f\t1f", "\tnop",
         "\tmove\t$t0, $zero",
         "1:\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t0, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
     ])
-    fp_cases.append(_case("thk_fp_cmp_lt", "fp.ieee.cmp.0", "mips.inst.fp_cmp_cvt",
-                          enc("c.lt.d $f0, $f2"), in0=f64_bits(-1.0), in1=f64_bits(2.0), exp0=1))
-    fp_cases.append(_case("thk_fp_cmp_lt", "fp.ieee.cmp.1", "mips.inst.fp_cmp_cvt",
-                          enc("c.lt.d $f0, $f2"), in0=f64_bits(3.0), in1=f64_bits(2.0), exp0=0))
+    fp_cases.append(_case("thk_fp_bc1f", "fp.ieee.bc1f.0", "mips.inst.fp_cmp_cvt",
+                          enc("bc1f ."), in0=f64_bits(1.0), in1=f64_bits(2.0), exp0=1))
+    fp_cases.append(_case("thk_fp_bc1f", "fp.ieee.bc1f.1", "mips.inst.fp_cmp_cvt",
+                          enc("bc1f ."), in0=f64_bits(2.0), in1=f64_bits(2.0), exp0=0))
+
+    # Non-trapping IEEE Inf & NaN generation (with FCSR enables = 0)
+    sb.add_thunk("thk_fp_div_d_notrap", [
+        "\tctc1\t$zero, $31", "\tnop",
+        "\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tlwc1\t$f1, 0 + HI_OFF($a0)",
+        "\tlwc1\t$f2, 8 + LO_OFF($a0)", "\tlwc1\t$f3, 8 + HI_OFF($a0)", "\tnop",
+        "\tdiv.d\t$f4, $f0, $f2",
+        "\tswc1\t$f4, 24 + LO_OFF($a0)", "\tswc1\t$f5, 24 + HI_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    fp_cases.append(_case("thk_fp_div_d_notrap", "fp.ieee.nan_inf.pinf", "mips.behav.legacy_nan_ieee",
+                          enc("div.d $f4, $f0, $f2"), in0=f64_bits(1.0), in1=f64_bits(0.0), exp0=0x7ff0000000000000))
+    fp_cases.append(_case("thk_fp_div_d_notrap", "fp.ieee.nan_inf.ninf", "mips.behav.legacy_nan_ieee",
+                          enc("div.d $f4, $f0, $f2"), in0=f64_bits(-1.0), in1=f64_bits(0.0), exp0=0xfff0000000000000))
     sb.add_group("fp.ieee", CAP_MIPS_BASE | CAP_MIPS_FPU, 0, 0, fp_cases)
+
+    # 8b. MIPS II core group (gated on CAP_MIPS_II — skipped on R2000/R3000, runs on R4400 & QEMU!)
+    m2_cases = []
+    # Branch-likely: delay slot MUST execute when taken (+7 -> 17) and be NULLIFIED when not taken (+0 -> 10)!
+    for mnem, is_2r, pred in [
+        ("beql",  True,  lambda a, b: (a & MASK32) == (b & MASK32)),
+        ("bnel",  True,  lambda a, b: (a & MASK32) != (b & MASK32)),
+        ("blezl", False, lambda a, b: sext(a, 32) <= 0),
+        ("bgtzl", False, lambda a, b: sext(a, 32) > 0),
+        ("bltzl", False, lambda a, b: sext(a, 32) < 0),
+        ("bgezl", False, lambda a, b: sext(a, 32) >= 0),
+    ]:
+        tname = f"thk_m2_{mnem}"
+        br_ins = f"{mnem} $t0, $t1, 1f" if is_2r else f"{mnem} $t0, 1f"
+        sb.add_thunk(tname, [
+            "\tlw\t$t0, 0 + LO_OFF($a0)", "\tlw\t$t1, 8 + LO_OFF($a0)", "\tnop",
+            "\taddiu\t$t2, $zero, 10",
+            f"\t{br_ins}",
+            "\taddiu\t$t2, $t2, 7",          # delay slot: +7 ONLY if branch taken!
+            "1:\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+        ])
+        op = enc(f"{mnem} $t0, $t1, ." if is_2r else f"{mnem} $t0, .")
+        pairs = [(5, 5), (5, 6)] if is_2r else [(0, 0), (5, 0), ((-5) & MASK32, 0)]
+        for idx, (a, b) in enumerate(pairs):
+            m2_cases.append(_case(tname, f"mips2.core.branch_likely.{mnem}.{idx}", "mips.inst.mips2_branch_likely",
+                                  op, in0=a, in1=b, exp0=17 if pred(a, b) else 10))
+
+    # Non-trapping conditional traps (register forms + immediate forms separately!)
+    sb.add_thunk("thk_m2_trap_notaken_r", [
+        "\taddiu\t$t0, $zero, 5", "\taddiu\t$t1, $zero, 10",
+        "\tteq\t$t0, $t1", "\ttne\t$t0, $t0", "\ttge\t$t0, $t1", "\ttgeu\t$t0, $t1",
+        "\ttlt\t$t1, $t0", "\ttltu\t$t1, $t0",
+        "\taddiu\t$t2, $zero, 1",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_thunk("thk_m2_trap_notaken_i", [
+        "\taddiu\t$t0, $zero, 5",
+        "\tteqi\t$t0, 6", "\ttnei\t$t0, 5", "\ttgei\t$t0, 6", "\ttlti\t$t0, 5",
+        "\taddiu\t$t2, $zero, 1",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    m2_cases.append(_case("thk_m2_trap_notaken_r", "mips2.core.trap_notaken.0", "mips.inst.mips2_traps",
+                          enc("teq $t0, $t1"), exp0=1))
+    m2_cases.append(_case("thk_m2_trap_notaken_i", "mips2.core.trap_notaken.1", "mips.inst.mips2_traps",
+                          enc("teqi $t0, 6"), exp0=1))
+
+    # LL / SC (succeeding + failing without lock) and SYNC
+    sb.add_thunk("thk_m2_ll_sc", [
+        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tnop",
+        "\tld32\t$t1, 0x1000", "\tsw\t$t1, 80($t0)",
+        "\tll\t$t2, 80($t0)",
+        "\taddiu\t$t2, $t2, 7",
+        "\tsc\t$t2, 80($t0)",          # $t2 = 1 on success
+        "\tlw\t$t3, 80($t0)",
+        "\tsw\t$t2, 24 + HI_OFF($a0)", "\tsw\t$t3, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    m2_cases.append(_case("thk_m2_ll_sc", "mips2.core.ll_sc.0", "mips.inst.ll_sc",
+                          enc("sc $t2, 80($t0)"), exp0=(1 << 32) | 0x1007))
+
+    sb.add_thunk("thk_m2_sc_fail", [
+        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tnop",
+        "\tld32\t$t1, 0x2222", "\tsw\t$t1, 84($t0)",
+        "\tld32\t$t2, 0x9999",
+        "\tsc\t$t2, 84($t0)",          # no prior ll -> $t2 = 0, mem unchanged
+        "\tlw\t$t3, 84($t0)",
+        "\tsw\t$t2, 24 + HI_OFF($a0)", "\tsw\t$t3, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    m2_cases.append(_case("thk_m2_sc_fail", "mips2.core.ll_sc.fail", "mips.inst.ll_sc",
+                          enc("sc $t2, 84($t0)"), exp0=0x2222))
+
+    sb.add_thunk("thk_m2_sync", [
+        "\tsync", "\taddiu\t$t2, $zero, 1",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    m2_cases.append(_case("thk_m2_sync", "mips2.core.sync.0", "mips.inst.ll_sc", enc("sync"), exp0=1))
+
+    # LDC1 / SDC1 and SQRT.S / SQRT.D
+    sb.add_thunk("thk_m2_ldc1_sdc1", [
+        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tnop",
+        "\tldc1\t$f0, 0($a0)", "\tsdc1\t$f0, 88($t0)",
+        "\tldc1\t$f2, 88($t0)", "\tsdc1\t$f2, 24($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    m2_cases.append(_case("thk_m2_ldc1_sdc1", "mips2.core.ldc1_sdc1.0", "mips.inst.mips2_fpu",
+                          enc("ldc1 $f0, 0($a0)"), in0=f64_bits(-123.456), exp0=f64_bits(-123.456)))
+
+    sb.add_thunk("thk_m2_sqrt_s", [
+        "\tlwc1\t$f0, 0 + LO_OFF($a0)", "\tnop", "\tsqrt.s\t$f2, $f0",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tswc1\t$f2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_thunk("thk_m2_sqrt_d", [
+        "\tldc1\t$f0, 0($a0)", "\tsqrt.d\t$f2, $f0", "\tsdc1\t$f2, 24($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    m2_cases.append(_case("thk_m2_sqrt_s", "mips2.core.sqrt.s.0", "mips.inst.mips2_fpu",
+                          enc("sqrt.s $f2, $f0"), in0=f32_bits(9.0), exp0=f32_bits(3.0)))
+    m2_cases.append(_case("thk_m2_sqrt_d", "mips2.core.sqrt.d.0", "mips.inst.mips2_fpu",
+                          enc("sqrt.d $f2, $f0"), in0=f64_bits(2.0), exp0=f64_bits(2.0 ** 0.5)))
+    sb.add_group("mips2.core", CAP_MIPS_BASE | CAP_MIPS_FPU | CAP_MIPS_II, 0, 0, m2_cases)
+
+    # Directed conversions (round/trunc/ceil/floor.w.d — placed after int.mips3 so R4400 runs int.mips3 first!)
+    m2_dir_cases = []
+    for mnem, mode in [("trunc.w.d", RND_CHOPPED), ("round.w.d", RND_NORMAL), ("ceil.w.d", RND_PLUS), ("floor.w.d", RND_MINUS)]:
+        tname = f"thk_m2_{_san(mnem)}"
+        sb.add_thunk(tname, [
+            "\tldc1\t$f0, 0($a0)", f"\t{mnem}\t$f2, $f0",
+            "\tsw\t$zero, 24 + HI_OFF($a0)", "\tswc1\t$f2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+        ])
+        for idx, fv in enumerate([2.5, 3.5, -2.5, 2.3, -2.3]):
+            v, _ = ieee_t_decode(f64_bits(fv))
+            m2_dir_cases.append(_case(tname, f"mips2.core.dir_cvt_w.{_san(mnem)}.{idx}", "mips.inst.mips2_fpu",
+                                      enc(f"{mnem} $f2, $f0"), in0=f64_bits(fv), exp0=round_to_int(v, mode) & MASK32))
 
     # 9. MIPS III 64-bit group (gated on CAP_MIPS_III — skipped on R2000/R3000, runs on R4000/R4400!)
     m3_cases = []
-    sb.add_thunk("thk_m3_daddu", [
-        "\tld\t$t0, 0($a0)", "\tld\t$t1, 8($a0)", "\tnop",
-        "\tdaddu\t$t2, $t0, $t1",
+    for mnem, sem in [
+        ("daddu", lambda a, b: (a + b) & MASK64),
+        ("dsubu", lambda a, b: (a - b) & MASK64),
+        ("dadd",  lambda a, b: (a + b) & MASK64),
+        ("dsub",  lambda a, b: (a - b) & MASK64),
+    ]:
+        tname = f"thk_m3_{mnem}"
+        sb.add_thunk(tname, [
+            "\tld\t$t0, 0($a0)", "\tld\t$t1, 8($a0)", "\tnop",
+            f"\t{mnem}\t$t2, $t0, $t1", "\tsd\t$t2, 24($a0)", "\tjr\t$ra", "\tnop",
+        ])
+        for idx, (a, b) in enumerate([(0x00000001ffffffff, 1), (0x0000000200000000, 3)]):
+            m3_cases.append(_case(tname, f"int.mips3.alu.{mnem}.{idx}", "mips.inst.mips3_alu_shift",
+                                  enc(f"{mnem} $t2, $t0, $t1"), in0=a, in1=b, exp0=sem(a, b)))
+
+    for mnem, imm in [("daddiu", -10), ("daddi", -10)]:
+        tname = f"thk_m3_{mnem}"
+        sb.add_thunk(tname, [
+            "\tld\t$t0, 0($a0)", "\tnop", f"\t{mnem}\t$t2, $t0, {imm}", "\tsd\t$t2, 24($a0)", "\tjr\t$ra", "\tnop",
+        ])
+        m3_cases.append(_case(tname, f"int.mips3.alu.{mnem}.0", "mips.inst.mips3_alu_shift",
+                              enc(f"{mnem} $t2, $t0, {imm}"), in0=0x0000000100000005, exp0=0x00000000fffffffb))
+
+    for mnem, sa, sem in [
+        ("dsll",   4, lambda a: (a << 4) & MASK64),
+        ("dsrl",   4, lambda a: (a & MASK64) >> 4),
+        ("dsra",   4, lambda a: (sext(a, 64) >> 4) & MASK64),
+        ("dsll32", 4, lambda a: (a << 36) & MASK64),
+        ("dsrl32", 4, lambda a: (a & MASK64) >> 36),
+        ("dsra32", 4, lambda a: (sext(a, 64) >> 36) & MASK64),
+    ]:
+        tname = f"thk_m3_{mnem}"
+        sb.add_thunk(tname, [
+            "\tld\t$t0, 0($a0)", "\tnop", f"\t{mnem}\t$t2, $t0, {sa}", "\tsd\t$t2, 24($a0)", "\tjr\t$ra", "\tnop",
+        ])
+        m3_cases.append(_case(tname, f"int.mips3.shift.{mnem}.0", "mips.inst.mips3_alu_shift",
+                              enc(f"{mnem} $t2, $t0, {sa}"), in0=0x80123456789abcde, exp0=sem(0x80123456789abcde)))
+
+    for mnem, sem in [
+        ("dsllv", lambda a, s: (a << (s & 63)) & MASK64),
+        ("dsrlv", lambda a, s: (a & MASK64) >> (s & 63)),
+        ("dsrav", lambda a, s: (sext(a, 64) >> (s & 63)) & MASK64),
+    ]:
+        tname = f"thk_m3_{mnem}"
+        sb.add_thunk(tname, [
+            "\tld\t$t0, 0($a0)", "\tld\t$t1, 8($a0)", "\tnop",
+            f"\t{mnem}\t$t2, $t0, $t1", "\tsd\t$t2, 24($a0)", "\tjr\t$ra", "\tnop",
+        ])
+        m3_cases.append(_case(tname, f"int.mips3.shift.{mnem}.0", "mips.inst.mips3_alu_shift",
+                              enc(f"{mnem} $t2, $t0, $t1"), in0=0x80123456789abcde, in1=37, exp0=sem(0x80123456789abcde, 37)))
+
+    # 64-bit mul/div (returns LO for mul/div; checks dmult, dmultu, ddiv, ddivu)
+    def _c_div64(a: int, b: int) -> int:
+        sa, sb_ = sext(a, 64), sext(b, 64)
+        q = int(abs(sa) // abs(sb_))
+        return (-q if (sa < 0) ^ (sb_ < 0) else q) & MASK64
+
+    for mnem, sem, a, b in [
+        ("dmult",  lambda a, b: (sext(a, 64) * sext(b, 64)) & MASK64, 0x0000000100000003, (-5) & MASK64),
+        ("dmultu", lambda a, b: ((a * b) >> 64) & MASK64,             0x1000000000000001, 0x20),
+        ("ddiv",   _c_div64,                                          (-100000000000) & MASK64, 7),
+        ("ddivu",  lambda a, b: (a & MASK64) // (b & MASK64),         0x0000001000000007, 16),
+    ]:
+        tname = f"thk_m3_{mnem}"
+        rd_reg = "mfhi" if mnem == "dmultu" else "mflo"
+        sb.add_thunk(tname, [
+            "\tld\t$t0, 0($a0)", "\tld\t$t1, 8($a0)", "\tnop",
+            f"\t{mnem}\t$t0, $t1", f"\t{rd_reg}\t$t2", "\tsd\t$t2, 24($a0)", "\tjr\t$ra", "\tnop",
+        ])
+        m3_cases.append(_case(tname, f"int.mips3.muldiv.{mnem}.0", "mips.inst.mips3_muldiv",
+                              enc(f"{mnem} $t0, $t1"), in0=a, in1=b, exp0=sem(a, b)))
+
+    # 64-bit memory: lwu (zero-extending 32-bit load!), ldl/ldr + sdl/sdr, lld/scd
+    sb.add_thunk("thk_m3_lwu", [
+        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tlw\t$t1, 0 + LO_OFF($a0)", "\tnop",
+        "\tsw\t$t1, 128($t0)", "\tlwu\t$t2, 128($t0)", "\tsd\t$t2, 24($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    m3_cases.append(_case("thk_m3_lwu", "int.mips3.mem.lwu.0", "mips.inst.mips3_mem",
+                          enc("lwu $t2, 128($t0)"), in0=0x80000001, exp0=0x0000000080000001))
+
+    ldl_o, ldr_o = (137, 144) if big_endian else (144, 137)
+    sb.add_thunk("thk_m3_ldl_ldr", [
+        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tld\t$t1, 0($a0)", "\tnop",
+        "\tsd\t$zero, 136($t0)", "\tsd\t$zero, 144($t0)",
+        f"\tsdl\t$t1, {ldl_o}($t0)", f"\tsdr\t$t1, {ldr_o}($t0)",
+        f"\tldl\t$t2, {ldl_o}($t0)", f"\tldr\t$t2, {ldr_o}($t0)",
         "\tsd\t$t2, 24($a0)", "\tjr\t$ra", "\tnop",
     ])
-    m3_cases.append(_case("thk_m3_daddu", "int.mips3.daddu.0", "mips.inst.mips3_64bit",
-                          enc("daddu $t2, $t0, $t1"),
-                          in0=0x00000001ffffffff, in1=1, exp0=0x0000000200000000))
-    sb.add_thunk("thk_m3_dsll32", [
-        "\tld\t$t0, 0($a0)", "\tnop",
-        "\tdsll32\t$t2, $t0, 4",
-        "\tsd\t$t2, 24($a0)", "\tjr\t$ra", "\tnop",
+    m3_cases.append(_case("thk_m3_ldl_ldr", "int.mips3.mem.ldl_ldr.0", "mips.inst.mips3_mem",
+                          enc(f"ldl $t2, {ldl_o}($t0)"), in0=0x0123456789abcdef, exp0=0x0123456789abcdef))
+
+    sb.add_thunk("thk_m3_lld_scd", [
+        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tld\t$t1, 0($a0)", "\tnop",
+        "\tsd\t$t1, 152($t0)", "\tlld\t$t2, 152($t0)", "\tdaddiu\t$t2, $t2, 9",
+        "\tscd\t$t2, 152($t0)", "\tld\t$t3, 152($t0)",
+        "\tdaddu\t$t3, $t3, $t2", "\tsd\t$t3, 24($a0)", "\tjr\t$ra", "\tnop",
     ])
-    m3_cases.append(_case("thk_m3_dsll32", "int.mips3.dsll32.0", "mips.inst.mips3_64bit",
-                          enc("dsll32 $t2, $t0, 4"),
-                          in0=0x0000000001234567, exp0=0x1234567000000000))
+    m3_cases.append(_case("thk_m3_lld_scd", "int.mips3.mem.lld_scd.0", "mips.inst.mips3_mem",
+                          enc("scd $t2, 152($t0)"), in0=0x0000000100000000, exp0=0x000000010000000a))
     sb.add_group("int.mips3", CAP_MIPS_BASE | CAP_MIPS_III, 0, 0, m3_cases)
 
     # 10. Trap tests (require CAP_MIPS_TRAPS)
     trap_cases = []
-    # Signed overflow traps (ExcCode 12 = Ov -> OG_TRAP_ARITH) — directly tests PLAN.md X.9!
+    # Signed overflow traps (ExcCode 12 = Ov -> OG_TRAP_ARITH)
     trap_cases.append(_case("thk_r3_add", "trap.core.add_ovf.0", "mips.inst.add_sub",
                             enc("add $t2, $t0, $t1"), in0=0x7fffffff, in1=1, exp0=12, exp_trap=OG_TRAP_ARITH))
     trap_cases.append(_case("thk_r3_sub", "trap.core.sub_ovf.0", "mips.inst.add_sub",
@@ -670,23 +1040,53 @@ def build_mips_suite(big_endian: bool = True, seed: int = 0x30004400) -> tuple[s
     trap_cases.append(_case("thk_trap_addi_ovf", "trap.core.addi_ovf.0", "mips.inst.add_sub",
                             enc("addi $t2, $t0, 1"), in0=0x7fffffff, exp0=12, exp_trap=OG_TRAP_ARITH))
 
-    # Unaligned lw -> ExcCode 4 (AdEL) -> OG_TRAP_UNALIGN
-    sb.add_thunk("thk_trap_unalign_lw", [
-        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tnop",
-        "\tlw\t$t1, 1($t0)", "\tnop",
-        "\tjr\t$ra", "\tnop",
-    ])
-    trap_cases.append(_case("thk_trap_unalign_lw", "trap.core.unalign_lw.0", "mips.inst.loadstore",
-                            enc("lw $t1, 1($t0)"), exp0=4, exp_trap=OG_TRAP_UNALIGN))
+    # Unaligned lw/lh -> ExcCode 4 (AdEL), sw/sh -> ExcCode 5 (AdES)
+    for mnem, cid, off, code in [
+        ("lw", "trap.core.unalign_lw.0", 1, 4),
+        ("lh", "trap.core.unalign_lh.0", 1, 4),
+        ("sw", "trap.core.unalign_sw.0", 2, 5),
+        ("sh", "trap.core.unalign_sh.0", 1, 5),
+    ]:
+        tname = f"thk_trap_unalign_{mnem}"
+        sb.add_thunk(tname, [
+            "\tlw\t$t0, 40 + LO_OFF($a0)", "\tnop",
+            f"\t{mnem}\t$t1, {off}($t0)", "\tnop", "\tjr\t$ra", "\tnop",
+        ])
+        trap_cases.append(_case(tname, cid, "mips.inst.loadstore",
+                                enc(f"{mnem} $t1, {off}($t0)"), exp0=code, exp_trap=OG_TRAP_UNALIGN))
 
-    # break (ExcCode 9) and syscall (ExcCode 8) -> OG_TRAP_OTHER
+    # break (ExcCode 9), syscall (ExcCode 8)
     sb.add_thunk("thk_trap_break", ["\tbreak", "\tjr\t$ra", "\tnop"])
     sb.add_thunk("thk_trap_syscall", ["\tsyscall", "\tjr\t$ra", "\tnop"])
-    trap_cases.append(_case("thk_trap_break", "trap.core.break.0", "mips.behav.trap_syscall_break",
+    trap_cases.append(_case("thk_trap_break", "trap.core.break.0", "mips.behav.trap_syscall_break_ri",
                             enc("break"), exp0=9, exp_trap=OG_TRAP_OTHER))
-    trap_cases.append(_case("thk_trap_syscall", "trap.core.syscall.0", "mips.behav.trap_syscall_break",
+    trap_cases.append(_case("thk_trap_syscall", "trap.core.syscall.0", "mips.behav.trap_syscall_break_ri",
                             enc("syscall"), exp0=8, exp_trap=OG_TRAP_OTHER))
     sb.add_group("trap.core", CAP_MIPS_BASE | CAP_MIPS_TRAPS, 0, 0, trap_cases)
+
+    # 10b. MIPS II conditional traps (ExcCode 13 = Tr -> OG_TRAP_OTHER)
+    sb.add_thunk("thk_trap_teq", ["\tlw\t$t0, 0 + LO_OFF($a0)", "\tlw\t$t1, 8 + LO_OFF($a0)", "\tnop", "\tteq\t$t0, $t1", "\tjr\t$ra", "\tnop"])
+    sb.add_thunk("thk_trap_tlti", ["\tlw\t$t0, 0 + LO_OFF($a0)", "\tnop", "\ttlti\t$t0, 10", "\tjr\t$ra", "\tnop"])
+    sb.add_group("trap.mips2", CAP_MIPS_BASE | CAP_MIPS_II | CAP_MIPS_TRAPS, 0, 0, [
+        _case("thk_trap_teq",  "trap.mips2.teq.0",  "mips.inst.mips2_traps", enc("teq $t0, $t1"), in0=42, in1=42, exp0=13, exp_trap=OG_TRAP_OTHER),
+        _case("thk_trap_tlti", "trap.mips2.tlti.0", "mips.inst.mips2_traps", enc("tlti $t0, 10"), in0=5,          exp0=13, exp_trap=OG_TRAP_OTHER),
+    ])
+
+    # 10c. MIPS III 64-bit signed overflow traps (ExcCode 12 = Ov -> OG_TRAP_ARITH)
+    sb.add_group("trap.mips3", CAP_MIPS_BASE | CAP_MIPS_III | CAP_MIPS_TRAPS, 0, 0, [
+        _case("thk_m3_dadd", "trap.mips3.dadd_ovf.0", "mips.inst.mips3_alu_shift",
+              enc("dadd $t2, $t0, $t1"), in0=0x7fffffffffffffff, in1=1, exp0=12, exp_trap=OG_TRAP_ARITH),
+        _case("thk_m3_dsub", "trap.mips3.dsub_ovf.0", "mips.inst.mips3_alu_shift",
+              enc("dsub $t2, $t0, $t1"), in0=0x8000000000000000, in1=1, exp0=12, exp_trap=OG_TRAP_ARITH),
+    ])
+
+    # 10d. MIPS II directed FP converts & Reserved Instruction (RI) trap (placed last so all earlier groups run first!)
+    sb.add_group("mips2.dir_cvt", CAP_MIPS_BASE | CAP_MIPS_FPU | CAP_MIPS_II, 0, 0, m2_dir_cases)
+    sb.add_thunk("thk_trap_ri", ["\t.long\t0x0000000e", "\tjr\t$ra", "\tnop"])
+    sb.add_group("trap.ri", CAP_MIPS_BASE | CAP_MIPS_TRAPS, 0, 0, [
+        _case("thk_trap_ri", "trap.core.ri.0", "mips.behav.trap_syscall_break_ri",
+              0x0000000e, exp0=10, exp_trap=OG_TRAP_ILLEGAL),
+    ])
 
     cov = load_coverage("mips")
     cov_counts = compute_counts(cov)

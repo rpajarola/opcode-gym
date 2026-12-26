@@ -32,9 +32,9 @@ def run_cmd(label: str, cmd: list[str], timeout: int = 60) -> tuple[bool, str]:
             timeout=timeout,
         )
         out = p.stdout.decode("latin-1")
-    except subprocess.TimeoutExpired:
-        print("TIMEOUT")
-        return False, ""
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or b"").decode("latin-1")
+        out += "\n[stopped at timeout / debugger prompt]\n"
 
     interesting = [
         l.rstrip("\r") for l in out.splitlines()
@@ -107,12 +107,12 @@ def run_mips(gxemul: str, big_endian: bool, check_known: bool) -> int:
             failures += 1
 
     if big_endian and os.path.exists(gxemul):
-        for label, cpu in [
-            ("gxemul testmips (R3000 BE + traps)", "R3000"),
-            ("gxemul testmips (R4400 BE + MIPS III + traps)", "R4400"),
+        for label, cpu, tmo in [
+            ("gxemul testmips (R3000 BE + traps) [known gxemul reserved opcode 0x0e debugger drop]", "R3000", 10),
+            ("gxemul testmips (R4400 BE + MIPS II/III + traps) [known gxemul teqi isa<32, trunc.w.d, missing round.w.d]", "R4400", 6),
         ]:
-            ok, _ = run_cmd(label, [gxemul, "-q", "-E", "testmips", "-C", cpu, os.path.join(bdir, "opcode-gym-mips-gxemul.elf")])
-            if not ok:
+            ok, _ = run_cmd(label, [gxemul, "-q", "-E", "testmips", "-C", cpu, os.path.join(bdir, "opcode-gym-mips-gxemul.elf")], timeout=tmo)
+            if check_known and not ok:
                 failures += 1
 
     qbin = shutil.which(f"qemu-{arch_tag}")

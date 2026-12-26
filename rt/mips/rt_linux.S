@@ -136,9 +136,9 @@ rt_detect_cpu:
 	ori	$s7, $s7, lo16(8b - _image_start)
 	subu	$s7, $ra, $s7
 
-	/* User-mode safe baseline: CAP_MIPS_BASE | CAP_MIPS_FPU (0x3) */
+	/* User-mode safe baseline: CAP_MIPS_BASE | CAP_MIPS_FPU | CAP_MIPS_II (0xb on MIPS32 QEMU/Linux) */
 	sw	$zero, 0 + HI_OFF($a0)
-	addiu	$t0, $zero, 3
+	addiu	$t0, $zero, 0xb
 	sw	$t0, 0 + LO_OFF($a0)
 	sw	$zero, 8 + HI_OFF($a0)
 	sw	$zero, 8 + LO_OFF($a0)
