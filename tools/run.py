@@ -108,11 +108,11 @@ def run_mips(gxemul: str, big_endian: bool, check_known: bool) -> int:
 
     if big_endian and os.path.exists(gxemul):
         for label, cpu in [
-            ("gxemul testmips (R3000 BE + traps) [known gxemul PLAN X.9 add/addi ovf bug]", "R3000"),
-            ("gxemul testmips (R4400 BE + MIPS III + traps) [known gxemul PLAN X.9 add/addi ovf bug]", "R4400"),
+            ("gxemul testmips (R3000 BE + traps)", "R3000"),
+            ("gxemul testmips (R4400 BE + MIPS III + traps)", "R4400"),
         ]:
             ok, _ = run_cmd(label, [gxemul, "-q", "-E", "testmips", "-C", cpu, os.path.join(bdir, "opcode-gym-mips-gxemul.elf")])
-            if check_known and not ok:
+            if not ok:
                 failures += 1
 
     qbin = shutil.which(f"qemu-{arch_tag}")
