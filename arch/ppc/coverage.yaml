@@ -1,0 +1,214 @@
+arch: ppc
+manuals:
+  pem: "PowerPC Microprocessor Family: The Programming Environments for 32-Bit Microprocessors"
+  mpc601: "MPC601 RISC Microprocessor User's Manual (POWER-bridge extensions)"
+
+items:
+  # --- CPU identification ---
+  ppc.inst.mfpvr:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: priv
+    spec: "pem §2.3.1 (SPR 287 PVR: version<0:15>, revision<16:31>)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.detect]
+    verified_hw: []
+
+  # --- Integer ALU, Carry & Compare ---
+  ppc.inst.add_sub:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (add, subf, addi, addis, neg)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.alu.add, int.alu.subf, int.alu.addi, int.alu.addis, int.alu.neg]
+    verified_hw: []
+
+  ppc.inst.carry_ext:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (addc, adde, subfc, subfe, addze, XER.CA)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.alu.addc_adde, int.alu.subfc_subfe]
+    verified_hw: []
+
+  ppc.inst.compare:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (cmpw, cmplw, cmpwi, cmplwi, CR0)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.alu.cmpw, int.alu.cmplw]
+    verified_hw: []
+
+  # --- Logic & Sign-Extension ---
+  ppc.inst.logic:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (and, or, xor, nand, nor, eqv, andc, orc, ori, oris, xori, andi.)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.logic.and, int.logic.or, int.logic.xor, int.logic.nand, int.logic.nor, int.logic.eqv, int.logic.andc, int.logic.orc, int.logic.imm]
+    verified_hw: []
+
+  ppc.inst.bit_ext:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (cntlzw, extsb, extsh)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.logic.cntlzw, int.logic.extsb, int.logic.extsh]
+    verified_hw: []
+
+  # --- Rotate & Shift ---
+  ppc.inst.rotate:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (rlwinm, rlwnm, rlwimi — including wrap-around MB > ME masks)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.shift.rlwinm, int.shift.rlwnm, int.shift.rlwimi]
+    verified_hw: []
+
+  ppc.inst.shift:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (slw, srw, sraw, srawi + XER.CA on negative shift-out)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.shift.slw, int.shift.srw, int.shift.sraw, int.shift.srawi_ca]
+    verified_hw: []
+
+  # --- Multiply & Divide ---
+  ppc.inst.muldiv:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (mullw, mulhw, mulhwu, mulli, divw, divwu)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.muldiv.mullw, int.muldiv.mulhw, int.muldiv.mulhwu, int.muldiv.mulli, int.muldiv.divw, int.muldiv.divwu]
+    verified_hw: []
+
+  # --- Memory & Atomic ---
+  ppc.inst.loadstore:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (lbz, lhz, lha, lwz, stb, sth, stw, update & indexed forms)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [mem.loadstore.lbz, mem.loadstore.lhz, mem.loadstore.lha, mem.loadstore.lwz, mem.loadstore.stb_sth, mem.loadstore.update_idx]
+    verified_hw: []
+
+  ppc.inst.byte_reversed:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (lhbrx, lwbrx, sthbrx, stwbrx)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [mem.loadstore.brx]
+    verified_hw: []
+
+  ppc.inst.lwarx_stwcx:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (lwarx, stwcx. reservation & CR0[EQ])"
+    coverage: { normal: tested, edge: partial, trap: untested }
+    tests: [mem.loadstore.lwarx_stwcx]
+    verified_hw: []
+
+  # --- Control Flow ---
+  ppc.inst.branches:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (b, bl, bc/beq/bne/blt/bge, bdnz, bctr, blr)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [flow.branch.cond, flow.branch.bdnz, flow.branch.bctrl]
+    verified_hw: []
+
+  # --- IEEE-754 Floating Point ---
+  ppc.inst.fp_arith:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (fadd, fsub, fmul, fdiv, fmadd, fmsub, fabs, fneg, frsp)"
+    coverage: { normal: tested, edge: partial, trap: untested }
+    tests: [fp.ieee.fadd, fp.ieee.fsub, fp.ieee.fmul, fp.ieee.fdiv, fp.ieee.fmadd, fp.ieee.abs_neg, fp.ieee.frsp]
+    verified_hw: []
+
+  ppc.inst.fp_cmp_cvt:
+    kind: instruction
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §8.2 (fctiwz, fcmpu)"
+    coverage: { normal: tested, edge: partial, trap: untested }
+    tests: [fp.ieee.fctiwz, fp.ieee.fcmpu]
+    verified_hw: []
+
+  # --- PPC601 POWER-Bridge Extensions (IBM 7011-250) ---
+  ppc.inst.ppc601_power:
+    kind: instruction
+    variants: [ppc601]
+    mode: user
+    spec: "mpc601 §10 (abs, nabs, doz, MQ SPR 0)"
+    coverage: { normal: tested, edge: partial, trap: untested }
+    tests: [int.ppc601.abs, int.ppc601.nabs, int.ppc601.doz, int.ppc601.mq]
+    verified_hw: []
+    notes: "Gated on CAP_PPC_601 (PVR>>16 == 1 or user-mode MQ probe); skipped on 603/604/750/970."
+
+  # --- Architectural Behaviors & Traps ---
+  ppc.behav.r0_zero_base:
+    kind: behavior
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §4.2 (rA=0 means literal 0 in addi/load/store, never GPR0)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [arch.edge.r0_base]
+    verified_hw: []
+
+  ppc.behav.traps:
+    kind: behavior
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: priv
+    spec: "pem §6.4 (Program 0x0700 via tw/illegal, System Call 0x0c00 via sc)"
+    coverage: { normal: tested, edge: partial, trap: tested }
+    tests: [trap.core.sc, trap.prog.tw, trap.prog.illegal]
+    verified_hw: []
+
+  ppc.behav.unalign_access:
+    kind: behavior
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: priv
+    spec: "pem §6.4.6 (Alignment exception 0x0600 on unaligned FP/lwarx/dcbz)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  ppc.behav.mmu_bat_sr:
+    kind: behavior
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400]
+    mode: priv
+    spec: "pem §7 (BAT registers, segment registers, hashed page table)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  ppc.behav.cache_dcbz_smc:
+    kind: behavior
+    variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: priv
+    spec: "pem §5 (dcbz, dcbf, icbi self-modifying code sequence)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  ppc.inst.altivec:
+    kind: instruction
+    variants: [mpc7400, ppc970]
+    mode: user
+    spec: "AltiVec Technology Programming Environments Manual"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []

@@ -22,10 +22,15 @@ if REPO_ROOT not in sys.path:
 
 from arch.alpha.gen_suite import build_alpha_suite
 from arch.m88k.gen_suite import build_m88k_suite
+from arch.mips.gen_suite import build_mips_suite
+from arch.ppc.gen_suite import build_ppc_suite
 from tools.asm.alpha import AlphaAssembler
 from tools.asm.m88k import M88kAssembler
+from tools.asm.mips import MipsAssembler
+from tools.asm.ppc import PpcAssembler
 from tools.coverage import validate as validate_coverage
-from tools.img.elf import EM_88K, EM_ALPHA, build_elf32, build_elf64
+from tools.img.ecoff import build_ecoff
+from tools.img.elf import EM_88K, EM_ALPHA, EM_MIPS, EM_PPC, build_elf32, build_elf64
 from tools.img.posix_c import emit_posix_c
 from tools.img.srec import build_srec
 from tools.img.srm import SRM_LOAD_ADDR, build_srm_bootblock_img, build_srm_raw
@@ -217,14 +222,191 @@ def build_m88k(outdir: str) -> None:
             print(f"Built {out_path} ({len(c_src)} bytes, {len(img.relocs32)} relocs)")
 
 
+def build_mips(outdir: str, big_endian: bool) -> None:
+    os.makedirs(outdir, exist_ok=True)
+    arch_tag = "mips" if big_endian else "mipsel"
+    harness_asm = compile_file(os.path.join(REPO_ROOT, "core", "harness.c"), arch=arch_tag)
+    suite_asm, manifest = build_mips_suite(big_endian=big_endian)
+
+    manifest_path = os.path.join(outdir, "manifest.json")
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+    errs = validate_coverage("mips", set(manifest["specs"]), set(manifest["ids"]))
+    if errs:
+        for e in errs:
+            print(f"COVERAGE VALIDATION ERROR: {e}", file=sys.stderr)
+        raise SystemExit(1)
+
+    end_hdr = (
+        f".equ HI_OFF, {0 if big_endian else 4}\n"
+        f".equ LO_OFF, {4 if big_endian else 0}\n"
+        f".equ BE_MODE, {1 if big_endian else 0}\n"
+    )
+
+    def subst_regs(src: str) -> str:
+        return (
+            src.replace("ARG_U64_LO", "$a1" if big_endian else "$a0")
+               .replace("RET_U64_HI", "$v0" if big_endian else "$v1")
+               .replace("RET_U64_LO", "$v1" if big_endian else "$v0")
+        )
+
+    targets = [
+        ("gxemul", "rt/mips/rt_gxemul.S",      0x80010000, "elf32"),
+        ("linux",  "rt/mips/rt_linux.S",       0x00400000, "elf32"),
+        ("posix",  "rt/mips/rt_posix_entry.S", 0x00000000, "posix_c"),
+    ]
+    if not big_endian:
+        targets.append(("dec-prom", "rt/mips/rt_dec_prom.S", 0x80030000, "ecoff"))
+
+    for name, rt_rel, base_vaddr, fmt in targets:
+        rt_src = subst_regs(open(os.path.join(REPO_ROOT, rt_rel), "r", encoding="utf-8").read())
+        asm = MipsAssembler(big_endian=big_endian)
+        asm.add_source(end_hdr)
+        asm.add_source(rt_src)
+        asm.add_source(harness_asm)
+        asm.add_source(suite_asm)
+        img = asm.assemble()
+
+        entry_off = img.symbols["_start"]
+        if fmt == "elf32":
+            elf_bytes = build_elf32(
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                base_vaddr=base_vaddr,
+                entry_offset=entry_off,
+                relocs32=img.relocs32,
+                symbols=img.symbols,
+                machine=EM_MIPS,
+                big_endian=big_endian,
+            )
+            out_path = os.path.join(outdir, f"opcode-gym-{arch_tag}-{name}.elf")
+            with open(out_path, "wb") as f:
+                f.write(elf_bytes)
+            os.chmod(out_path, 0o755)
+            lst_path = os.path.join(outdir, f"opcode-gym-{arch_tag}-{name}.lst")
+            with open(lst_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(img.listing) + "\n")
+            print(f"Built {out_path} ({len(elf_bytes)} bytes, {len(img.relocs32)} relocs)")
+        elif fmt == "ecoff":
+            ecoff_bytes = build_ecoff(
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                base_vaddr=base_vaddr,
+                entry_offset=entry_off,
+                relocs32=img.relocs32,
+                big_endian=big_endian,
+            )
+            eco_path = os.path.join(outdir, f"opcode-gym-{arch_tag}-{name}.ecoff")
+            with open(eco_path, "wb") as f:
+                f.write(ecoff_bytes)
+            elf_bytes = build_elf32(
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                base_vaddr=base_vaddr,
+                entry_offset=entry_off,
+                relocs32=img.relocs32,
+                symbols=img.symbols,
+                machine=EM_MIPS,
+                big_endian=big_endian,
+            )
+            elf_path = os.path.join(outdir, f"opcode-gym-{arch_tag}-{name}.elf")
+            with open(elf_path, "wb") as f:
+                f.write(elf_bytes)
+            print(f"Built {eco_path}, {elf_path} ({len(ecoff_bytes)} ecoff bytes)")
+        elif fmt == "posix_c":
+            c_src = emit_posix_c(
+                arch=arch_tag,
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                entry_offset=entry_off,
+                relocs=img.relocs32,
+                ptr_bits=32,
+                big_endian=big_endian,
+                rt_posix_template_path=os.path.join(REPO_ROOT, "rt", "posix", "rt_posix.c"),
+            )
+            out_path = os.path.join(outdir, f"opcode-gym-{arch_tag}-posix.c")
+            with open(out_path, "w", encoding="utf-8") as f:
+                f.write(c_src)
+            print(f"Built {out_path} ({len(c_src)} bytes, {len(img.relocs32)} relocs)")
+
+
+def build_ppc(outdir: str) -> None:
+    os.makedirs(outdir, exist_ok=True)
+    harness_asm = compile_file(os.path.join(REPO_ROOT, "core", "harness.c"), arch="ppc")
+    suite_asm, manifest = build_ppc_suite()
+
+    manifest_path = os.path.join(outdir, "manifest.json")
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+    errs = validate_coverage("ppc", set(manifest["specs"]), set(manifest["ids"]))
+    if errs:
+        for e in errs:
+            print(f"COVERAGE VALIDATION ERROR: {e}", file=sys.stderr)
+        raise SystemExit(1)
+
+    targets = [
+        ("gxemul", "rt/ppc/rt_gxemul.S",      0x00010000, "elf32"),
+        ("ofw",    "rt/ppc/rt_ofw.S",         0x00100000, "elf32"),
+        ("linux",  "rt/ppc/rt_linux.S",       0x10000000, "elf32"),
+        ("posix",  "rt/ppc/rt_posix_entry.S", 0x00000000, "posix_c"),
+    ]
+
+    for name, rt_rel, base_vaddr, fmt in targets:
+        rt_src = open(os.path.join(REPO_ROOT, rt_rel), "r", encoding="utf-8").read()
+        asm = PpcAssembler()
+        asm.add_source(rt_src)
+        asm.add_source(harness_asm)
+        asm.add_source(suite_asm)
+        img = asm.assemble()
+
+        entry_off = img.symbols["_start"]
+        if fmt == "elf32":
+            elf_bytes = build_elf32(
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                base_vaddr=base_vaddr,
+                entry_offset=entry_off,
+                relocs32=img.relocs32,
+                symbols=img.symbols,
+                machine=EM_PPC,
+                big_endian=True,
+            )
+            out_path = os.path.join(outdir, f"opcode-gym-ppc-{name}.elf")
+            with open(out_path, "wb") as f:
+                f.write(elf_bytes)
+            os.chmod(out_path, 0o755)
+            lst_path = os.path.join(outdir, f"opcode-gym-ppc-{name}.lst")
+            with open(lst_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(img.listing) + "\n")
+            print(f"Built {out_path} ({len(elf_bytes)} bytes, {len(img.relocs32)} relocs)")
+        elif fmt == "posix_c":
+            c_src = emit_posix_c(
+                arch="ppc",
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                entry_offset=entry_off,
+                relocs=img.relocs32,
+                ptr_bits=32,
+                big_endian=True,
+                rt_posix_template_path=os.path.join(REPO_ROOT, "rt", "posix", "rt_posix.c"),
+            )
+            out_path = os.path.join(outdir, "opcode-gym-ppc-posix.c")
+            with open(out_path, "w", encoding="utf-8") as f:
+                f.write(c_src)
+            print(f"Built {out_path} ({len(c_src)} bytes, {len(img.relocs32)} relocs)")
+
+
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: tools/build.py <alpha|m88k|all>")
+        print("usage: tools/build.py <alpha|m88k|mips|mipsel|ppc|all>")
         return 1
     arch = sys.argv[1]
     if arch == "all":
         build_alpha(os.path.join(REPO_ROOT, "build", "alpha"))
         build_m88k(os.path.join(REPO_ROOT, "build", "m88k"))
+        build_mips(os.path.join(REPO_ROOT, "build", "mips"), big_endian=True)
+        build_mips(os.path.join(REPO_ROOT, "build", "mipsel"), big_endian=False)
+        build_ppc(os.path.join(REPO_ROOT, "build", "ppc"))
         return 0
     outdir = os.path.join(REPO_ROOT, "build", arch)
     if arch == "alpha":
@@ -232,6 +414,15 @@ def main() -> int:
         return 0
     if arch == "m88k":
         build_m88k(outdir)
+        return 0
+    if arch == "mips":
+        build_mips(outdir, big_endian=True)
+        return 0
+    if arch == "mipsel":
+        build_mips(outdir, big_endian=False)
+        return 0
+    if arch == "ppc":
+        build_ppc(outdir)
         return 0
     print(f"unknown architecture: {arch}", file=sys.stderr)
     return 1

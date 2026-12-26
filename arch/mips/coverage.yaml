@@ -1,0 +1,198 @@
+arch: mips
+manuals:
+  r3000: "Kane & Heinrich, MIPS RISC Architecture (R2000/R3000/R4000)"
+  r4000: "MIPS R4000 Microprocessor User's Manual (2nd ed.)"
+
+items:
+  # --- CPU / FPU identification ---
+  mips.inst.mfc0_prid:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400]
+    mode: priv
+    spec: "r3000 §6.3 (CP0 PRId $15, CP1 FCR0 $0)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.detect]
+    verified_hw: []
+
+  # --- Integer ALU ---
+  mips.inst.addu_subu:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400]
+    mode: user
+    spec: "r3000 §A.2"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.alu.addu, int.alu.subu, int.alu.addiu]
+    verified_hw: []
+
+  mips.inst.add_sub:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400]
+    mode: user
+    spec: "r3000 §A.2 (trapping signed add/addi/sub)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [int.alu.add, int.alu.sub, trap.core.add_ovf, trap.core.addi_ovf, trap.core.sub_ovf]
+    verified_hw: []
+    notes: "Directly exercises gxemul PLAN.md X.9 (signed overflow exceptions)."
+
+  mips.inst.slt:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400]
+    mode: user
+    spec: "r3000 §A.2 (slt, sltu, slti, sltiu)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.alu.slt, int.alu.sltu, int.alu.slti, int.alu.sltiu]
+    verified_hw: []
+
+  # --- Logic & Shift ---
+  mips.inst.logic:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400]
+    mode: user
+    spec: "r3000 §A.2 (and, or, xor, nor, andi, ori, xori, lui)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.logic.and, int.logic.or, int.logic.xor, int.logic.nor, int.logic.andi, int.logic.ori, int.logic.xori, int.logic.lui]
+    verified_hw: []
+
+  mips.inst.shift:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400]
+    mode: user
+    spec: "r3000 §A.2 (sll, srl, sra, sllv, srlv, srav)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.shift.sll, int.shift.srl, int.shift.sra, int.shift.sllv, int.shift.srlv, int.shift.srav]
+    verified_hw: []
+
+  # --- Multiply / Divide ---
+  mips.inst.muldiv:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400]
+    mode: user
+    spec: "r3000 §A.2 (mult, multu, div, divu, mfhi, mflo, mthi, mtlo)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.muldiv.mult, int.muldiv.multu, int.muldiv.div, int.muldiv.divu, int.muldiv.mthi_lo]
+    verified_hw: []
+
+  # --- Memory ---
+  mips.inst.loadstore:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400]
+    mode: user
+    spec: "r3000 §A.2 (lb, lbu, lh, lhu, lw, sb, sh, sw)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [mem.loadstore.lb, mem.loadstore.lbu, mem.loadstore.lh, mem.loadstore.lhu, mem.loadstore.lw, mem.loadstore.sh_sb, trap.core.unalign_lw]
+    verified_hw: []
+
+  mips.inst.unalign_lr:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400]
+    mode: user
+    spec: "r3000 §A.2 (lwl, lwr, swl, swr — endian-sensitive!)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [mem.loadstore.lwl_lwr, mem.loadstore.swl_swr]
+    verified_hw: []
+    notes: "Tested in both big-endian (SGI Indigo) and little-endian (DECstation 3100/5000)."
+
+  mips.inst.ll_sc:
+    kind: instruction
+    variants: [r4000, r4400]
+    mode: user
+    spec: "r4000 §A.2 (MIPS II+ ll/sc)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  # --- Control Flow ---
+  mips.inst.branches:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400]
+    mode: user
+    spec: "r3000 §A.2 (beq, bne, blez, bgtz, bltz, bgez, bgezal, jalr, delay slots)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [flow.branch.cond, flow.branch.delay_slot, flow.branch.jalr]
+    verified_hw: []
+
+  # --- Floating Point (CP1) ---
+  mips.inst.fp_arith:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400]
+    mode: user
+    spec: "r3000 §7 (add/sub/mul/div/abs/neg .s and .d)"
+    coverage: { normal: tested, edge: partial, trap: untested }
+    tests: [fp.ieee.add_s, fp.ieee.sub_s, fp.ieee.mul_s, fp.ieee.div_s, fp.ieee.add_d, fp.ieee.sub_d, fp.ieee.mul_d, fp.ieee.div_d, fp.ieee.abs_neg]
+    verified_hw: []
+
+  mips.inst.fp_cmp_cvt:
+    kind: instruction
+    variants: [r2000, r3000, r4000, r4400]
+    mode: user
+    spec: "r3000 §7 (cvt.d.s, cvt.s.d, cvt.d.w, trunc.w.d, c.eq/c.lt/c.le, bc1t/bc1f)"
+    coverage: { normal: tested, edge: partial, trap: untested }
+    tests: [fp.ieee.cvt, fp.ieee.cmp]
+    verified_hw: []
+
+  # --- MIPS III 64-bit ---
+  mips.inst.mips3_64bit:
+    kind: instruction
+    variants: [r4000, r4400]
+    mode: user
+    spec: "r4000 §A.2 (daddu, dsubu, dsll, dsrl, dsra, ld, sd)"
+    coverage: { normal: tested, edge: partial, trap: untested }
+    tests: [int.mips3.daddu, int.mips3.dsll32]
+    verified_hw: []
+    notes: "Gated on CAP_MIPS_III (PRId Imp >= 4); skipped on R2000/R3000."
+
+  # --- Architectural behaviors ---
+  mips.behav.r0_zero_sink:
+    kind: behavior
+    variants: [r2000, r3000, r4000, r4400]
+    mode: user
+    spec: "r3000 §2.2"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [arch.edge.r0_sink]
+    verified_hw: []
+
+  mips.behav.trap_syscall_break:
+    kind: behavior
+    variants: [r2000, r3000, r4000, r4400]
+    mode: priv
+    spec: "r3000 §5.3 (ExcCode 8 Sys, 9 Bp, 10 RI)"
+    coverage: { normal: tested, edge: partial, trap: tested }
+    tests: [trap.core.break, trap.core.syscall]
+    verified_hw: []
+
+  mips.behav.r3000_load_delay:
+    kind: behavior
+    variants: [r2000, r3000]
+    mode: user
+    spec: "r3000 §2.5 (load delay slot exposes old value on R2000/R3000, interlocked on R4000+)"
+    coverage: { normal: untested, edge: untested, trap: n/a }
+    tests: []
+    verified_hw: []
+    notes: "Classic R2000/R3000 vs R4000 silicon difference — verify on DECstation 3100 and SGI Indigo."
+
+  mips.behav.delay_slot_bd_epc:
+    kind: behavior
+    variants: [r2000, r3000, r4000, r4400]
+    mode: priv
+    spec: "r3000 §5.3 (Cause.BD bit & EPC pointing to branch when delay slot faults)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  mips.behav.tlb_3k_vs_4k:
+    kind: behavior
+    variants: [r2000, r3000, r4000, r4400]
+    mode: priv
+    spec: "r3000 §4, r4000 §4 (R3000 vs R4000 TLB refill/invalid/mod)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  mips.behav.cache_smc:
+    kind: behavior
+    variants: [r2000, r3000, r4000, r4400]
+    mode: priv
+    spec: "r3000 §5, r4000 CACHE op / self-modifying code"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
