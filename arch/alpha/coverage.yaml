@@ -1,11 +1,12 @@
 arch: alpha
 manuals:
+  srm6: "Alpha AXP System Reference Manual, Version 6 (Digital Equipment Corp., 1994)"
   arm: "Alpha Architecture Reference Manual, 4th ed. (Compaq, 2002)"
   ev4: "DECchip 21064 and DECchip 21064A Alpha AXP Microprocessors Hardware Reference Manual"
 
 # Coverage dimensions: untested | partial | tested | n/a
 items:
-  # --- CPU identification ---
+  # --- CPU identification (post-1994 AARM extension) ---
   alpha.inst.implver:
     kind: instruction
     variants: [ev4, ev5, ev6]
@@ -26,12 +27,12 @@ items:
     verified_hw: []
     notes: "Clears bits for supported extensions (BWX/FIX/CIX/MVI)."
 
-  # --- Integer arithmetic ---
+  # --- Integer arithmetic (SRM v6 §4.4) ---
   alpha.inst.addl:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.1"
+    spec: "srm6 §4.4.1"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.addl]
     verified_hw: []
@@ -40,7 +41,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.1"
+    spec: "srm6 §4.4.1"
     coverage: { normal: tested, edge: tested, trap: tested }
     tests: [int.arith.addl_v, trap.arith.addl_v]
     verified_hw: []
@@ -49,7 +50,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.3"
+    spec: "srm6 §4.4.2"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.s4addl]
     verified_hw: []
@@ -58,7 +59,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.3"
+    spec: "srm6 §4.4.2"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.s8addl]
     verified_hw: []
@@ -67,7 +68,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.9"
+    spec: "srm6 §4.4.10"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.subl]
     verified_hw: []
@@ -76,7 +77,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.9"
+    spec: "srm6 §4.4.10"
     coverage: { normal: tested, edge: tested, trap: tested }
     tests: [int.arith.subl_v, trap.arith.subl_v]
     verified_hw: []
@@ -85,7 +86,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.11"
+    spec: "srm6 §4.4.11"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.s4subl]
     verified_hw: []
@@ -94,7 +95,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.11"
+    spec: "srm6 §4.4.11"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.s8subl]
     verified_hw: []
@@ -103,7 +104,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.2"
+    spec: "srm6 §4.4.3"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.addq]
     verified_hw: []
@@ -112,7 +113,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.2"
+    spec: "srm6 §4.4.3"
     coverage: { normal: tested, edge: tested, trap: tested }
     tests: [int.arith.addq_v, trap.arith.addq_v]
     verified_hw: []
@@ -121,7 +122,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.4"
+    spec: "srm6 §4.4.4"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.s4addq]
     verified_hw: []
@@ -130,7 +131,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.4"
+    spec: "srm6 §4.4.4"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.s8addq]
     verified_hw: []
@@ -139,7 +140,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.10"
+    spec: "srm6 §4.4.12"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.subq]
     verified_hw: []
@@ -148,7 +149,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.10"
+    spec: "srm6 §4.4.12"
     coverage: { normal: tested, edge: tested, trap: tested }
     tests: [int.arith.subq_v, trap.arith.subq_v]
     verified_hw: []
@@ -157,7 +158,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.12"
+    spec: "srm6 §4.4.13"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.s4subq]
     verified_hw: []
@@ -166,7 +167,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.12"
+    spec: "srm6 §4.4.13"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.s8subq]
     verified_hw: []
@@ -175,17 +176,17 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.5"
+    spec: "srm6 §4.4.5-4.4.6, §4.6.1"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.arith.cmpeq, int.arith.cmplt, int.arith.cmple, int.arith.cmpult, int.arith.cmpule, int.arith.cmpbge]
     verified_hw: []
 
-  # --- Integer multiply ---
+  # --- Integer multiply (SRM v6 §4.4.7-4.4.9) ---
   alpha.inst.mull:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.6"
+    spec: "srm6 §4.4.7"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.mul.mull]
     verified_hw: []
@@ -194,7 +195,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.6"
+    spec: "srm6 §4.4.7"
     coverage: { normal: tested, edge: tested, trap: tested }
     tests: [int.mul.mull_v, trap.arith.mull_v]
     verified_hw: []
@@ -203,7 +204,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.7"
+    spec: "srm6 §4.4.8"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.mul.mulq]
     verified_hw: []
@@ -212,7 +213,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.7"
+    spec: "srm6 §4.4.8"
     coverage: { normal: tested, edge: tested, trap: tested }
     tests: [int.mul.mulq_v, trap.arith.mulq_v]
     verified_hw: []
@@ -221,17 +222,17 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.4.13"
+    spec: "srm6 §4.4.9"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.mul.umulh]
     verified_hw: []
 
-  # --- Logical & conditional move ---
+  # --- Logical, conditional move & literal operate form (SRM v6 §3.3.3, §4.5) ---
   alpha.inst.logic:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.5.1"
+    spec: "srm6 §4.5.1"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.logic.and, int.logic.bic, int.logic.bis, int.logic.ornot, int.logic.xor, int.logic.eqv]
     verified_hw: []
@@ -240,17 +241,26 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.5.2"
+    spec: "srm6 §4.5.2"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.cmov.cmoveq, int.cmov.cmovne, int.cmov.cmovlt, int.cmov.cmovge, int.cmov.cmovle, int.cmov.cmovgt, int.cmov.cmovlbs, int.cmov.cmovlbc]
     verified_hw: []
 
-  # --- Shift & byte manipulation ---
+  alpha.inst.operate_lit:
+    kind: instruction
+    variants: [ev4, ev5, ev6]
+    mode: user
+    spec: "srm6 §3.3.3 (Operate format bit 12 = 1, 8-bit unsigned literal 0..255)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.lit]
+    verified_hw: []
+
+  # --- Shift & byte manipulation (SRM v6 §4.5.3-4.5.4, §4.6) ---
   alpha.inst.shift:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.5.3"
+    spec: "srm6 §4.5.3-4.5.4"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.shift.sll, int.shift.srl, int.shift.sra]
     verified_hw: []
@@ -259,7 +269,7 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.6.4"
+    spec: "srm6 §4.6.5"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.shift.zap, int.shift.zapnot]
     verified_hw: []
@@ -268,17 +278,17 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.6.1-4.6.3"
+    spec: "srm6 §4.6.2-4.6.4"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.shift.extbl, int.shift.extwl, int.shift.extll, int.shift.extql, int.shift.insbl, int.shift.inswl, int.shift.insll, int.shift.insql, int.shift.mskbl, int.shift.mskwl, int.shift.mskll, int.shift.mskql, int.shift.extwh, int.shift.extlh, int.shift.extqh, int.shift.inswh, int.shift.inslh, int.shift.insqh, int.shift.mskwh, int.shift.msklh, int.shift.mskqh]
     verified_hw: []
 
-  # --- Memory & control flow ---
+  # --- Memory & control flow (SRM v6 §4.2, §4.3, §4.11, §4.12) ---
   alpha.inst.lda_ldah:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.2.1"
+    spec: "srm6 §4.2.1"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [mem.loadstore.lda, mem.loadstore.ldah]
     verified_hw: []
@@ -287,20 +297,20 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.2.2-4.2.6"
+    spec: "srm6 §4.2.2-4.2.3, §4.2.6-4.2.7"
     coverage: { normal: tested, edge: tested, trap: tested }
-    tests: [mem.loadstore.ldl, mem.loadstore.ldq, mem.loadstore.ldq_u, mem.loadstore.stl, mem.loadstore.stq, mem.loadstore.stq_u, trap.mem.unalign_ldq]
+    tests: [mem.loadstore.ldl, mem.loadstore.ldq, mem.loadstore.ldq_u, mem.loadstore.stl, mem.loadstore.stq, mem.loadstore.stq_u, trap.mem.unalign_ldq, trap.mem.unalign_ldl, trap.mem.unalign_ldt]
     verified_hw: []
 
   alpha.inst.ll_sc:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.2.3"
-    coverage: { normal: tested, edge: untested, trap: untested }
-    tests: [mem.loadstore.llsc]
+    spec: "srm6 §4.2.4-4.2.5 (ldl_l/stl_c, ldq_l/stq_c, reservation failure)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [mem.loadstore.llsc, mem.loadstore.llsc_l, mem.loadstore.llsc_fail]
     verified_hw: []
-    notes: "Basic uninterrupted ldl_l/stl_c and ldq_l/stq_c tested; reservation-breaking edge cases deferred to v2."
+    notes: "Covers 64-bit & 32-bit LL/SC success, STx_C without prior LDx_L, and double STx_C."
 
   alpha.inst.bwx:
     kind: instruction
@@ -326,26 +336,44 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.3"
+    spec: "srm6 §4.3 (br, bsr, cond branches, jmp/jsr/ret/jsr_coroutine + Rbv & ~3)"
     coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [flow.branch.int, flow.branch.jsr]
+    tests: [flow.branch.int, flow.branch.bsr, flow.branch.jsr, flow.branch.jmp_mask, flow.branch.jsr_coro]
+    verified_hw: []
+
+  alpha.inst.fp_branch:
+    kind: instruction
+    variants: [ev4, ev5, ev6]
+    mode: user
+    spec: "srm6 §4.9 (fbeq, fbne, fblt, fble, fbge, fbgt on +-0.0, denorm, NaN)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [flow.branch.fp]
+    verified_hw: []
+
+  alpha.inst.rpcc_fetch:
+    kind: instruction
+    variants: [ev4, ev5, ev6]
+    mode: user
+    spec: "srm6 §4.11.3, §4.11.5 (rpcc, fetch, fetch_m non-faulting hints)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [flow.branch.rpcc, flow.branch.fetch]
     verified_hw: []
 
   alpha.inst.rc_rs_barriers:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.11"
+    spec: "srm6 §4.11.2, §4.11.4, §4.11.6-4.11.7, §4.12 (rc, rs, trapb, excb, mb, wmb)"
     coverage: { normal: tested, edge: partial, trap: n/a }
     tests: [flow.branch.rc_rs]
     verified_hw: []
 
-  # --- IEEE-754 floating point ---
+  # --- IEEE-754 floating point (SRM v6 §4.7, §4.8, §4.10) ---
   alpha.inst.fp_ieee_arith:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.10.1-4.10.4"
+    spec: "srm6 §4.10.6, §4.10.17, §4.10.19, §4.10.21"
     coverage: { normal: tested, edge: partial, trap: untested }
     tests: [fp.ieee.adds, fp.ieee.subs, fp.ieee.muls, fp.ieee.divs, fp.ieee.addt, fp.ieee.subt, fp.ieee.mult, fp.ieee.divt]
     verified_hw: []
@@ -354,9 +382,9 @@ items:
     kind: instruction
     variants: [ev5, ev6]
     mode: user
-    spec: "arm §4.10, ev4 §2.3"
-    coverage: { normal: tested, edge: partial, trap: tested }
-    tests: [fp.ieee_inf.addt_m, fp.ieee_inf.subt_m, trap.fp.ev4_inf_fen]
+    spec: "srm6 §4.7.5, ev4 §2.3 (/m and dynamic +-inf rounding)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [fp.ieee_inf.addt_m, fp.ieee_inf.subt_m, fp.ieee_inf.addt_dp, fp.ieee_inf.subt_dp, trap.fp.ev4_inf_fen]
     verified_hw: []
     notes: "EV4 raises FEN on /m or dynamic +-inf rounding; EV5/EV6 execute in hardware."
 
@@ -364,35 +392,53 @@ items:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.10.5"
-    coverage: { normal: tested, edge: partial, trap: untested }
-    tests: [fp.ieee.cmpteq, fp.ieee.cmptlt, fp.ieee.cmptle, fp.ieee.cmptun]
+    spec: "srm6 §4.10.8 (cmpteq, cmptlt, cmptle, cmptun incl. +-Inf non-trapping & NaN trap)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [fp.ieee.cmpteq, fp.ieee.cmptlt, fp.ieee.cmptle, fp.ieee.cmptun, trap.fp.cmptun_nan]
     verified_hw: []
 
   alpha.inst.fp_ieee_cvt:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.10.6-4.10.9"
-    coverage: { normal: tested, edge: partial, trap: untested }
-    tests: [fp.ieee.cvtts, fp.ieee.cvttq, fp.ieee.cvtqs, fp.ieee.cvtqt, fp.ieee.cvtlq, fp.ieee.cvtql]
+    spec: "srm6 §4.10.2, §4.10.12-4.10.15 (cvtts, cvtst, cvttq, cvtqs, cvtqt, cvtlq, cvtql + /v)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [fp.ieee.cvtts, fp.ieee.cvtst, fp.ieee.cvttq, fp.ieee.cvtqs, fp.ieee.cvtqt, fp.ieee.cvtlq, fp.ieee.cvtql, trap.fp.cvtql_v, trap.fp.cvttq_v]
     verified_hw: []
 
   alpha.inst.fp_misc:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.9"
+    spec: "srm6 §4.8.3, §4.8.7, §4.10.1, §4.10.3 (cpys/cpysn/cpyse, all 6 fcmov, lds/sts MAP_S)"
     coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [fp.ieee.cpys, fp.ieee.cpysn, fp.ieee.cpyse, fp.ieee.fcmov, fp.ieee.lds_sts]
+    tests: [fp.ieee.cpys, fp.ieee.cpysn, fp.ieee.cpyse, fp.ieee.fcmov, fp.ieee.lds_sts, fp.ieee.lds_map]
     verified_hw: []
 
-  # --- VAX floating point ---
+  alpha.inst.fpcr:
+    kind: instruction
+    variants: [ev4, ev5, ev6]
+    mode: user
+    spec: "srm6 §4.7.7, §4.10.4 (mt_fpcr, mf_fpcr, DYN, status bits SUM/INE)"
+    coverage: { normal: tested, edge: partial, trap: n/a }
+    tests: [fp.ieee.fpcr]
+    verified_hw: []
+
+  # --- VAX floating point (SRM v6 §4.8.1-4.8.2, §4.8.5-4.8.6, §4.10) ---
+  alpha.inst.fp_vax_mem:
+    kind: instruction
+    variants: [ev4, ev5, ev6]
+    mode: user
+    spec: "srm6 §4.8.1-4.8.2, §4.8.5-4.8.6, Table 2-1 (ldf/stf MAP_F, ldg/stg 16-bit word-swap)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.vax.ldf_stf, fp.vax.ldg_stg]
+    verified_hw: []
+
   alpha.inst.fp_vax:
     kind: instruction
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §4.9"
+    spec: "srm6 §4.10.5, §4.10.7, §4.10.9-4.10.11, §4.10.16, §4.10.18, §4.10.20"
     coverage: { normal: tested, edge: partial, trap: untested }
     tests: [fp.vax.addf, fp.vax.subf, fp.vax.mulf, fp.vax.divf, fp.vax.addg, fp.vax.subg, fp.vax.mulg, fp.vax.divg, fp.vax.cmpg, fp.vax.cvt]
     verified_hw: []
@@ -402,7 +448,7 @@ items:
     kind: behavior
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §3.1"
+    spec: "srm6 §3.1.2"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [arch.edge.r31_sink]
     verified_hw: []
@@ -411,29 +457,49 @@ items:
     kind: behavior
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "arm §3.1"
+    spec: "srm6 §3.1.3"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [arch.edge.f31_sink]
+    verified_hw: []
+
+  alpha.behav.longword_hi32_ignore:
+    kind: behavior
+    variants: [ev4, ev5, ev6]
+    mode: user
+    spec: "srm6 §4.4.1-4.4.11 (longword addl/subl/s4addl/mull ignore inputs<63:32>)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [arch.edge.lw_hi32]
     verified_hw: []
 
   alpha.behav.ev4_underflow_sign:
     kind: behavior
     variants: [ev4, ev5, ev6]
     mode: user
-    spec: "ev4 §2.3, arm §4.7.7.3"
+    spec: "ev4 §2.3, srm6 §4.7.6.5"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [fp.ieee.underflow_sign]
     verified_hw: []
-    notes: "21064 yields +0 on underflow without /u; QEMU keeps negative sign. Confirm on real DEC 3000/400 and AXPVME."
+    notes: "Alpha yields +0 on underflow without /u; QEMU keeps negative sign. Confirm on real DEC 3000/400 and AXPVME."
+
+  alpha.behav.ev4_div_ine_waiver:
+    kind: behavior
+    variants: [ev4]
+    mode: priv
+    spec: "srm6 Appendix F.1.1 (21064/21066 DIVS/DIVT never set FPCR<INE>, /SUI always traps)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+    notes: "Hardware waiver for DECchip 21064 (DEC 3000/400) and 21066 (AXPVME). Verify on real hardware."
 
   alpha.behav.int_ovf_trap:
     kind: behavior
     variants: [ev4, ev5, ev6]
     mode: priv
-    spec: "arm §4.4, ev4 §6.5"
+    spec: "srm6 §4.4, §5.7, ev4 §6.5"
     coverage: { normal: tested, edge: partial, trap: tested }
     tests: [trap.arith.addl_v, trap.arith.subl_v, trap.arith.addq_v, trap.arith.subq_v, trap.arith.mull_v, trap.arith.mulq_v]
     verified_hw: []
+    notes: "Checks vector 0x0060; EXC_SUM/EXC_MASK and TRAPB PC bounds deferred."
 
   alpha.behav.opcdec_trap:
     kind: behavior
@@ -448,16 +514,34 @@ items:
     kind: behavior
     variants: [ev4, ev5, ev6]
     mode: priv
-    spec: "ev4 §6.5 (vector 0x11e0)"
-    coverage: { normal: tested, edge: partial, trap: tested }
-    tests: [trap.mem.unalign_ldq]
+    spec: "srm6 §4.2, §4.8, ev4 §6.5 (vector 0x11e0)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [trap.mem.unalign_ldq, trap.mem.unalign_ldl, trap.mem.unalign_ldt]
     verified_hw: []
 
   alpha.behav.fp_inexact_sui_trap:
     kind: behavior
     variants: [ev4, ev5, ev6]
     mode: priv
-    spec: "arm §4.7.7"
+    spec: "srm6 §4.7.6, Appendix B (INV/DZE/OVF/UNF/INE /SU /SUI trap & software completion)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  alpha.behav.rc_rs_rei_clear:
+    kind: behavior
+    variants: [ev4, ev5]
+    mode: priv
+    spec: "srm6 §4.12.1 (intr_flag cleared by CALL_PAL REI, preserved across branches/loads)"
+    coverage: { normal: untested, edge: untested, trap: n/a }
+    tests: []
+    verified_hw: []
+
+  alpha.behav.osf1_palcode:
+    kind: behavior
+    variants: [ev4, ev5, ev6]
+    mode: priv
+    spec: "srm6 Part II-B, Table C-10/C-11 (rdunique/wrunique, gentrap, wrfen, rdps, swpipl)"
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []
@@ -484,7 +568,7 @@ items:
     kind: behavior
     variants: [ev4, ev5, ev6]
     mode: priv
-    spec: "arm §5.6 (IMB)"
+    spec: "srm6 §5.6.4.2, §6.7.3 (CALL_PAL IMB self-modifying code)"
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []

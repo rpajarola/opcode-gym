@@ -176,7 +176,7 @@ IEEE_BASE_3 = {
     "cmptun": 0x24, "cmpteq": 0x25, "cmptlt": 0x26, "cmptle": 0x27,
 }
 IEEE_BASE_2 = {
-    "cvtts": 0x2c, "cvttq": 0x2f, "cvtqs": 0x3c, "cvtqt": 0x3e,
+    "cvtts": 0x2c, "cvttq": 0x2f, "cvtqs": 0x3c, "cvtqt": 0x3e, "cvtst": 0x2ac,
 }
 
 # 0x15 VAX FP base function codes
@@ -193,6 +193,13 @@ VAX_BASE_2 = {
 
 def ieee_func_code(base: str, qual: str) -> int:
     """Compute 11-bit Alpha IEEE FP function field from base + qualifier."""
+    if base == "cvtst":
+        q = qual.lower()
+        if q == "":
+            return 0x2ac
+        if q == "s":
+            return 0x6ac
+        raise ValueError(f"unsupported cvtst qualifier: {qual!r}")
     if base in IEEE_BASE_3:
         fn = IEEE_BASE_3[base]
     elif base in IEEE_BASE_2:
@@ -822,7 +829,7 @@ class AlphaAssembler:
             return [enc_mem(0x18, ra, rb, MISC_1R[mnem])]
         if mnem in MISC_MEM:
             _, rb = _parse_mem_operand(args[0])
-            return [enc_mem(0x18, 0, rb, MISC_MEM[mnem])]
+            return [enc_mem(0x18, 31, rb, MISC_MEM[mnem])]
 
         # Jumps (0x1a): jmp/jsr/ret ra, (rb), hint  (or short forms: ret ($26), jmp ($1))
         if mnem in JMP_OPS:

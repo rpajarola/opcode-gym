@@ -210,6 +210,41 @@ def alpha_sts_mem(fa: int) -> int:
     return (((fa >> 62) & 3) << 30) | ((fa >> 29) & 0x3fffffff)
 
 
+def alpha_ldf_reg(m: int) -> int:
+    """SRM v6 §4.8.1 & Table 2-1: LDF 32-bit memory word -> 64-bit FP register."""
+    m &= 0xffffffff
+    sign = (m >> 15) & 1
+    exp8 = (m >> 7) & 0xff
+    frac_hi7 = m & 0x7f
+    frac_lo16 = (m >> 16) & 0xffff
+    if exp8 == 0:
+        exp11 = 0
+    elif exp8 & 0x80:
+        exp11 = 0x400 | (exp8 & 0x7f)  # Note: 0xff maps to 0x47f (normal in VAX F!)
+    else:
+        exp11 = 0x380 | (exp8 & 0x7f)
+    return (sign << 63) | (exp11 << 52) | (frac_hi7 << 45) | (frac_lo16 << 29)
+
+
+def alpha_stf_mem(fa: int) -> int:
+    """SRM v6 §4.8.5: STF 64-bit FP register -> 32-bit memory word."""
+    return ((((fa >> 29) & 0xffff) << 16)
+            | (((fa >> 62) & 3) << 14)
+            | ((fa >> 45) & 0x3fff))
+
+
+def alpha_ldg_reg(m: int) -> int:
+    """SRM v6 §4.8.2 & §4.8.6: LDG/STG four 16-bit word-swap (self-inverse)."""
+    m &= MASK64
+    return (((m & 0xffff) << 48)
+            | (((m >> 16) & 0xffff) << 32)
+            | (((m >> 32) & 0xffff) << 16)
+            | ((m >> 48) & 0xffff))
+
+
+alpha_stg_mem = alpha_ldg_reg
+
+
 def vax_f_decode(x: int) -> Fraction:
     s = (x >> 63) & 1
     e11 = (x >> 52) & 0x7ff
@@ -233,6 +268,26 @@ def vax_g_decode(x: int) -> Fraction:
         return Fraction(0)
     v = Fraction((1 << 52) | f) * (Fraction(2) ** (e - 1024 - 53))
     return -v if s else v
+
+
+def vax_d_decode(x: int) -> Fraction:
+    s = (x >> 63) & 1
+    e = (x >> 55) & 0xff
+    f = x & ((1 << 55) - 1)
+    if e == 0:
+        if s:
+            raise FpTrap("reserved_operand")
+        return Fraction(0)
+    v = Fraction((1 << 55) | f) * (Fraction(2) ** (e - 128 - 56))
+    return -v if s else v
+
+
+def alpha_cvtgq(x: int, mode: int = RND_VAX) -> int:
+    a = vax_g_decode(x)
+    q = round_to_int(a, mode)
+    if q < -(1 << 63) or q >= (1 << 63):
+        raise FpTrap("int_overflow")
+    return q & MASK64
 
 
 def vax_pack(r: Fraction, fmt: str, mode: int = RND_VAX) -> int:

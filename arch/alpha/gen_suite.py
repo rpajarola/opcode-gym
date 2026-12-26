@@ -36,15 +36,21 @@ from gen.fpmodel import (
     RND_NORMAL,
     RND_PLUS,
     RND_VAX,
+    alpha_cvtgq,
     alpha_cvtlq,
     alpha_cvtq_ieee,
     alpha_cvtql,
     alpha_cvttq,
     alpha_cvtts,
+    alpha_ldf_reg,
+    alpha_ldg_reg,
     alpha_lds_reg,
+    alpha_stf_mem,
+    alpha_stg_mem,
     alpha_sts_mem,
     ieee_arith_alpha,
     ieee_t_decode,
+    vax_d_decode,
     vax_f_decode,
     vax_g_decode,
     vax_pack,
@@ -576,6 +582,50 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
             ))
     sb.add_group("int.cmov", CAP_ALPHA_BASE, 0, 0, cmov_cases)
 
+    # 2b. Operate literal form (SRM v6 §3.3.3: bit 12 = 1, 8-bit unsigned literal 0..255)
+    lit_cases = []
+    lit_specs = [
+        ("addq",    255,  lambda a, b: (a + b) & MASK64),
+        ("subl",    100,  lambda a, b: _s32(a - b)),
+        ("s4addq",  7,    lambda a, b: ((a << 2) + b) & MASK64),
+        ("cmplt",   10,   lambda a, b: 1 if sext(a, 64) < b else 0),
+        ("cmpule",  200,  lambda a, b: 1 if a <= b else 0),
+        ("and",     0x55, lambda a, b: a & b),
+        ("bic",     0x0f, lambda a, b: a & (~b & MASK64)),
+        ("xor",     0xff, lambda a, b: a ^ b),
+        ("sll",     13,   lambda a, b: (a << (b & 63)) & MASK64),
+        ("sra",     7,    lambda a, b: (sext(a, 64) >> (b & 63)) & MASK64),
+        ("zapnot",  15,   lambda a, b: _zap(a, b, True)),
+        ("extbl",   3,    lambda a, b: _ext(a, b, 1, False)),
+        ("mull",    13,   lambda a, b: _s32(sext(a, 32) * b)),
+        ("umulh",   17,   lambda a, b: ((a * b) >> 64) & MASK64),
+    ]
+    for mnem, lit, sem in lit_specs:
+        tname = f"thk_lit_{mnem}"
+        ins = f"{mnem} $1, {lit}, $3"
+        opcode = _encode_one(ins)
+        sb.add_thunk(tname, [
+            "\tldq\t$1, 0($16)",
+            f"\t{ins}",
+            "\tstq\t$3, 24($16)",
+            "\tret\t$31, ($26), 1",
+        ])
+        for idx, a in enumerate([0, 9, 10, 200, 0x8123456789abcdef, MASK64]):
+            lit_cases.append(_case(tname, f"int.lit.{mnem}.{idx}", "alpha.inst.operate_lit",
+                                   opcode, in0=a, in1=lit, exp0=sem(a, lit)))
+    sb.add_thunk("thk_lit_cmovne", [
+        "\tldq\t$1, 0($16)",
+        "\tldq\t$3, 16($16)",
+        "\tcmovne\t$1, 42, $3",
+        "\tstq\t$3, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    for idx, (a, exp) in enumerate([(0, cmov_sentinel), (1, 42), (MASK64, 42)]):
+        lit_cases.append(_case("thk_lit_cmovne", f"int.lit.cmovne.{idx}", "alpha.inst.operate_lit",
+                               _encode_one("cmovne $1, 42, $3"),
+                               in0=a, in1=42, in2=cmov_sentinel, exp0=exp))
+    sb.add_group("int.lit", CAP_ALPHA_BASE, 0, 0, lit_cases)
+
     # 3. Memory loads/stores & LL/SC (uses ctx->scratch at +40)
     mem_cases = []
     sb.add_thunk("thk_lda", [
@@ -660,6 +710,62 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
     ])
     mem_cases.append(_case("thk_mem_llsc", "mem.loadstore.llsc.0", "alpha.inst.ll_sc",
                            _encode_one("stq_c $3, 64($1)"), in0=100, exp0=106))
+
+    # 32-bit ldl_l / stl_c (verifies sign-extension on ldl_l and 32-bit store on stl_c)
+    sb.add_thunk("thk_mem_llsc_l", [
+        "\tldq\t$1, 40($16)",
+        "\tldq\t$2, 0($16)",
+        "\tstq\t$2, 72($1)",
+        "\tldl_l\t$3, 72($1)",
+        "\taddl\t$3, 5, $4",
+        "\tstl_c\t$4, 72($1)",
+        "\tldl\t$5, 72($1)",
+        "\taddq\t$5, $4, $5",   # sign-extended new value + success(1)
+        "\tstq\t$5, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    mem_cases.append(_case("thk_mem_llsc_l", "mem.loadstore.llsc_l.0", "alpha.inst.ll_sc",
+                           _encode_one("stl_c $4, 72($1)"),
+                           in0=0x00000000fffffffe, exp0=(sext(0xfffffffe + 5, 32) + 1) & MASK64))
+
+    # LL/SC failure: stq_c without prior ldq_l must return 0 and not modify memory;
+    # second stq_c after a succeeding stq_c must also fail (lock cleared).
+    sb.add_thunk("thk_mem_llsc_fail_nolock", [
+        "\tldq\t$1, 40($16)",
+        "\tldq\t$2, 0($16)",
+        "\tstq\t$2, 88($1)",
+        "\tldq\t$3, 8($16)",
+        "\tstq_c\t$3, 88($1)",  # no prior ldq_l -> $3 must be 0, mem unchanged
+        "\tldq\t$4, 88($1)",
+        "\tsll\t$3, 63, $3",
+        "\tbis\t$4, $3, $4",
+        "\tstq\t$4, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    mem_cases.append(_case("thk_mem_llsc_fail_nolock", "mem.loadstore.llsc_fail.0", "alpha.inst.ll_sc",
+                           _encode_one("stq_c $3, 88($1)"),
+                           in0=0x0011223344556677, in1=0x00aabbccddeeff00, exp0=0x0011223344556677))
+
+    sb.add_thunk("thk_mem_llsc_fail_double", [
+        "\tldq\t$1, 40($16)",
+        "\tldq\t$2, 0($16)",
+        "\tstq\t$2, 96($1)",
+        "\tldq_l\t$3, 96($1)",
+        "\taddq\t$3, 1, $3",
+        "\tstq_c\t$3, 96($1)",  # succeeds -> $3 = 1, mem = in0 + 1
+        "\taddq\t$2, 99, $4",
+        "\tstq_c\t$4, 96($1)",  # lock cleared -> $4 = 0, mem stays in0 + 1
+        "\tldq\t$5, 96($1)",
+        "\tsll\t$4, 62, $4",
+        "\tsll\t$3, 60, $3",
+        "\tbis\t$5, $3, $5",
+        "\tbis\t$5, $4, $5",
+        "\tstq\t$5, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    mem_cases.append(_case("thk_mem_llsc_fail_double", "mem.loadstore.llsc_fail.1", "alpha.inst.ll_sc",
+                           _encode_one("stq_c $4, 96($1)"),
+                           in0=0x100, exp0=(1 << 60) | 0x101))
     sb.add_group("mem.loadstore", CAP_ALPHA_BASE, 0, 0, mem_cases)
 
     # 4. Branches, JSR/RET, RC/RS, barriers
@@ -707,6 +813,116 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
     flow_cases.append(_case("thk_jsr", "flow.branch.jsr.0", "alpha.inst.branches",
                             _encode_one("jsr $3, ($2), 0"), exp0=0))
 
+    # BSR, JMP (with Rbv | 3 low-2-bit masking per SRM v6 §4.3.3), and JSR_COROUTINE
+    sb.add_thunk("thk_bsr", [
+        "\tlda\t$30, -16($30)",
+        "\tstq\t$26, 0($30)",
+        "\tbr\t$1, 1f",
+        "1:\tbsr\t$3, 2f",
+        "3:\tbr\t$31, 4f",
+        "2:\tlda\t$4, (3b - 1b)($1)",
+        "\tsubq\t$3, $4, $5",
+        "\tstq\t$5, 24($16)",
+        "\tret\t$31, ($3), 1",
+        "4:\tldq\t$26, 0($30)",
+        "\tlda\t$30, 16($30)",
+        "\tret\t$31, ($26), 1",
+    ])
+    flow_cases.append(_case("thk_bsr", "flow.branch.bsr.0", "alpha.inst.branches",
+                            _encode_one("bsr $3, ."), exp0=0))
+
+    sb.add_thunk("thk_jmp_mask", [
+        "\tbr\t$1, 1f",
+        "1:\tlda\t$2, (2f - 1b)($1)",
+        "\tbis\t$2, 3, $2",     # set low 2 bits — jmp MUST clear them (Rbv & ~3)
+        "\tjmp\t$3, ($2), 0",
+        "3:\tbr\t$31, 4f",
+        "2:\tlda\t$4, (3b - 1b)($1)",
+        "\tsubq\t$3, $4, $5",
+        "\tstq\t$5, 24($16)",
+        "4:\tret\t$31, ($26), 1",
+    ])
+    flow_cases.append(_case("thk_jmp_mask", "flow.branch.jmp_mask.0", "alpha.inst.branches",
+                            _encode_one("jmp $3, ($2), 0"), exp0=0))
+
+    sb.add_thunk("thk_jsr_coro", [
+        "\tlda\t$30, -16($30)",
+        "\tstq\t$26, 0($30)",
+        "\tbr\t$1, 1f",
+        "1:\tlda\t$2, (2f - 1b)($1)",
+        "\tjsr_coroutine\t$3, ($2), 0",
+        "3:\tbr\t$31, 4f",
+        "2:\tlda\t$4, (3b - 1b)($1)",
+        "\tsubq\t$3, $4, $5",
+        "\tstq\t$5, 24($16)",
+        "\tjsr_coroutine\t$31, ($3), 0",
+        "4:\tldq\t$26, 0($30)",
+        "\tlda\t$30, 16($30)",
+        "\tret\t$31, ($26), 1",
+    ])
+    flow_cases.append(_case("thk_jsr_coro", "flow.branch.jsr_coro.0", "alpha.inst.branches",
+                            _encode_one("jsr_coroutine $3, ($2), 0"), exp0=0))
+
+    # Floating-point conditional branches (SRM v6 §4.9: bit-level sign/zero test, no trap on NaN/denorm!)
+    def _fp_is_zero(x: int) -> bool:
+        return (x & 0x7fffffffffffffff) == 0
+    fbr_preds = {
+        "fbeq": lambda x: _fp_is_zero(x),
+        "fbne": lambda x: not _fp_is_zero(x),
+        "fblt": lambda x: ((x >> 63) == 1) and not _fp_is_zero(x),
+        "fble": lambda x: ((x >> 63) == 1) or _fp_is_zero(x),
+        "fbge": lambda x: ((x >> 63) == 0) or _fp_is_zero(x),
+        "fbgt": lambda x: ((x >> 63) == 0) and not _fp_is_zero(x),
+    }
+    fbr_inputs = [
+        0x0000000000000000,  # +0.0
+        0x8000000000000000,  # -0.0 (MUST compare equal to zero!)
+        f64_bits(1.0),
+        f64_bits(-1.0),
+        0x0000000000000001,  # +denormal (non-zero, positive, no trap)
+        0x8000000000000001,  # -denormal (non-zero, negative, no trap)
+        0x7ff8000000000000,  # +qNaN (non-zero, bit 63 = 0 -> positive, no trap!)
+        0xfff8000000000000,  # -qNaN (non-zero, bit 63 = 1 -> negative, no trap!)
+    ]
+    for mnem, pred in fbr_preds.items():
+        tname = f"thk_fbr_{mnem}"
+        sb.add_thunk(tname, [
+            "\tldt\t$f1, 0($16)",
+            "\tlda\t$2, 1($31)",
+            f"\t{mnem}\t$f1, 1f",
+            "\tlda\t$2, 0($31)",
+            "1:\tstq\t$2, 24($16)",
+            "\tret\t$31, ($26), 1",
+        ])
+        op = _encode_one(f"{mnem} $f1, .")
+        for idx, x in enumerate(fbr_inputs):
+            flow_cases.append(_case(tname, f"flow.branch.fp.{mnem}.{idx}", "alpha.inst.fp_branch",
+                                    op, in0=x, exp0=1 if pred(x) else 0))
+
+    # RPCC and FETCH / FETCH_M (SRM v6 §4.11.3, §4.11.5: must not fault even on addr 0!)
+    sb.add_thunk("thk_rpcc", [
+        "\trpcc\t$1",
+        "\trpcc\t$2",
+        "\tcmpeq\t$1, $1, $3",
+        "\tstq\t$3, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    flow_cases.append(_case("thk_rpcc", "flow.branch.rpcc.0", "alpha.inst.rpcc_fetch",
+                            _encode_one("rpcc $1"), exp0=1))
+
+    sb.add_thunk("thk_fetch", [
+        "\tldq\t$1, 40($16)",
+        "\tfetch\t($1)",
+        "\tfetch_m\t($1)",
+        "\tfetch\t($31)",       # unmapped address 0 — MUST NOT fault!
+        "\tfetch_m\t($31)",
+        "\tlda\t$2, 1($31)",
+        "\tstq\t$2, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    flow_cases.append(_case("thk_fetch", "flow.branch.fetch.0", "alpha.inst.rpcc_fetch",
+                            _encode_one("fetch ($1)"), exp0=1))
+
     sb.add_thunk("thk_rc_rs", [
         "\trs\t$1",
         "\trs\t$1",          # must be 1
@@ -747,6 +963,20 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
     ])
     edge_cases.append(_case("thk_f31_sink", "arch.edge.f31_sink.0", "alpha.behav.f31_zero_sink",
                             _encode_one("addt $f1, $f2, $f31"), in0=f64_bits(1.5), in1=f64_bits(2.5), exp0=0))
+    # SRM v6 §4.4.1-4.4.11: longword ops MUST ignore upper 32 bits of Ra and Rb
+    nc_a, nc_b = 0x1234567800000005, 0xabcdef0100000003
+    for mnem, exp in [
+        ("addl",   8),
+        ("subl",   2),
+        ("s4addl", 23),
+        ("mull",   15),
+        ("addl/v", 8),
+    ]:
+        edge_cases.append(_case(
+            f"thk_int_{_san(mnem)}", f"arch.edge.lw_hi32.{_san(mnem)}.0",
+            "alpha.behav.longword_hi32_ignore", _encode_one(f"{mnem} $1, $2, $3"),
+            in0=nc_a, in1=nc_b, exp0=exp,
+        ))
     sb.add_group("arch.edge", CAP_ALPHA_BASE | CAP_ALPHA_FPU, 0, 0, edge_cases)
 
     # 6. IEEE-754 floating point (EV4-safe rounding: normal, /c, /d[normal,chopped])
@@ -826,15 +1056,34 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
                 tname, f"fp.ieee.{cmpop}.{idx}", "alpha.inst.fp_ieee_cmp",
                 opcode, in0=a, in1=b, exp0=0x4000000000000000 if res else 0,
             ))
+        # SRM v6 §4.10.8: comparisons with +Inf / -Inf execute normally without trapping!
+        pos_inf, neg_inf = 0x7ff0000000000000, 0xfff0000000000000
+        inf_pairs = [
+            (pos_inf, pos_inf, {"cmpteq": True,  "cmptlt": False, "cmptle": True,  "cmptun": False}),
+            (neg_inf, pos_inf, {"cmpteq": False, "cmptlt": True,  "cmptle": True,  "cmptun": False}),
+            (pos_inf, f64_bits(1.0), {"cmpteq": False, "cmptlt": False, "cmptle": False, "cmptun": False}),
+            (neg_inf, f64_bits(-1.0), {"cmpteq": False, "cmptlt": True, "cmptle": True, "cmptun": False}),
+        ]
+        for j, (a, b, rmap) in enumerate(inf_pairs):
+            fp_cases.append(_case(
+                tname, f"fp.ieee.{cmpop}.inf.{j}", "alpha.inst.fp_ieee_cmp",
+                opcode, in0=a, in1=b, exp0=0x4000000000000000 if rmap[cmpop] else 0,
+            ))
 
-    # IEEE conversions (cvtts, cvttq, cvtqs, cvtqt, cvtlq, cvtql)
+    # IEEE conversions (cvtts, cvtst, cvttq [RN, /c, /d], cvtqs, cvtqt, cvtlq, cvtql, cvtql/v)
     cvt_specs = [
-        ("cvtts", "fp.ieee.cvtts", lambda x: alpha_cvtts(x, RND_NORMAL), [f64_bits(1.0 + 2**-24), f64_bits(-3.141592653589793)]),
-        ("cvttq/c", "fp.ieee.cvttq", lambda x: alpha_cvttq(x, RND_CHOPPED), [f64_bits(3.9), f64_bits(-3.9), f64_bits(0.0)]),
-        ("cvtqs", "fp.ieee.cvtqs", lambda x: alpha_cvtq_ieee(x, True, RND_NORMAL), [0, 42, MASK64, 16777217]),
-        ("cvtqt", "fp.ieee.cvtqt", lambda x: alpha_cvtq_ieee(x, False, RND_NORMAL), [0, -123456789 & MASK64, 0x7fffffffffffffff]),
-        ("cvtlq", "fp.ieee.cvtlq", alpha_cvtlq, [0x4000000000000000, 0xc000000020000000, 0x0000000000000000]),
-        ("cvtql", "fp.ieee.cvtql", alpha_cvtql, [0, 1, 0x7fffffff, 0x80000000, MASK64]),
+        ("cvtts",   "fp.ieee.cvtts",   lambda x: alpha_cvtts(x, RND_NORMAL),  [f64_bits(1.0 + 2**-24), f64_bits(-3.141592653589793)]),
+        ("cvtts/c", "fp.ieee.cvtts.c", lambda x: alpha_cvtts(x, RND_CHOPPED), [f64_bits(1.0 + 2**-24), f64_bits(-3.141592653589793)]),
+        ("cvtst",   "fp.ieee.cvtst",   lambda x: x,                           [0, 0x8000000000000000, f64_bits(1.5), f64_bits(-3.25), f64_bits(1.0 + 2**-23)]),
+        ("cvttq",   "fp.ieee.cvttq.n", lambda x: alpha_cvttq(x, RND_NORMAL),  [f64_bits(2.5), f64_bits(3.5), f64_bits(-2.5), f64_bits(-3.5)]),
+        ("cvttq/c", "fp.ieee.cvttq",   lambda x: alpha_cvttq(x, RND_CHOPPED), [f64_bits(3.9), f64_bits(-3.9), f64_bits(0.0)]),
+        ("cvtqs",   "fp.ieee.cvtqs",   lambda x: alpha_cvtq_ieee(x, True, RND_NORMAL),  [0, 42, MASK64, 16777217]),
+        ("cvtqs/c", "fp.ieee.cvtqs.c", lambda x: alpha_cvtq_ieee(x, True, RND_CHOPPED), [16777217, (-16777217) & MASK64]),
+        ("cvtqt",   "fp.ieee.cvtqt",   lambda x: alpha_cvtq_ieee(x, False, RND_NORMAL), [0, -123456789 & MASK64, 0x7fffffffffffffff]),
+        ("cvtqt/c", "fp.ieee.cvtqt.c", lambda x: alpha_cvtq_ieee(x, False, RND_CHOPPED), [0x7fffffffffffffff, 0x8000000000000001]),
+        ("cvtlq",   "fp.ieee.cvtlq",   alpha_cvtlq, [0x4000000000000000, 0xc000000020000000, 0x0000000000000000]),
+        ("cvtql",   "fp.ieee.cvtql",   alpha_cvtql, [0, 1, 0x7fffffff, 0x80000000, MASK64]),
+        ("cvtql/v", "fp.ieee.cvtql.v", alpha_cvtql, [0, 0x7fffffff, 0xffffffff80000000, MASK64]),
     ]
     for mnem, cid_base, ref_fn, inputs in cvt_specs:
         tname = f"thk_fp_{_san(mnem)}"
@@ -851,7 +1100,7 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
             fp_cases.append(_case(tname, f"{cid_base}.{idx}", "alpha.inst.fp_ieee_cvt",
                                   opcode, in0=x, exp0=ref_fn(x)))
 
-    # FP misc: cpys, cpysn, cpyse, fcmov, lds/sts
+    # FP misc: cpys, cpysn, cpyse, all 6 fcmov, lds/sts + MAP_S special exponents
     for mnem, fn in [
         ("cpys", lambda a, b: (a & (1 << 63)) | (b & ~(1 << 63))),
         ("cpysn", lambda a, b: ((~a) & (1 << 63)) | (b & ~(1 << 63))),
@@ -870,20 +1119,30 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
         a, b = f64_bits(-2.5), f64_bits(3.25)
         fp_cases.append(_case(tname, f"fp.ieee.{mnem}.0", "alpha.inst.fp_misc", opcode, in0=a, in1=b, exp0=fn(a, b)))
 
-    sb.add_thunk("thk_fp_fcmovlt", [
-        "\tldt\t$f1, 0($16)",
-        "\tldt\t$f2, 8($16)",
-        "\tldt\t$f3, 16($16)",
-        "\tfcmovlt\t$f1, $f2, $f3",
-        "\tstt\t$f3, 24($16)",
-        "\tret\t$31, ($26), 1",
-    ])
-    fp_cases.append(_case("thk_fp_fcmovlt", "fp.ieee.fcmov.0", "alpha.inst.fp_misc",
-                          _encode_one("fcmovlt $f1, $f2, $f3"),
-                          in0=f64_bits(-1.0), in1=0x1111222233334444, in2=0x5555666677778888, exp0=0x1111222233334444))
-    fp_cases.append(_case("thk_fp_fcmovlt", "fp.ieee.fcmov.1", "alpha.inst.fp_misc",
-                          _encode_one("fcmovlt $f1, $f2, $f3"),
-                          in0=f64_bits(-0.0), in1=0x1111222233334444, in2=0x5555666677778888, exp0=0x5555666677778888))
+    fcmov_preds = {
+        "fcmoveq": lambda x: _fp_is_zero(x),
+        "fcmovne": lambda x: not _fp_is_zero(x),
+        "fcmovlt": lambda x: ((x >> 63) == 1) and not _fp_is_zero(x),
+        "fcmovge": lambda x: ((x >> 63) == 0) or _fp_is_zero(x),
+        "fcmovle": lambda x: ((x >> 63) == 1) or _fp_is_zero(x),
+        "fcmovgt": lambda x: ((x >> 63) == 0) and not _fp_is_zero(x),
+    }
+    for mnem, pred in fcmov_preds.items():
+        tname = f"thk_fp_{mnem}"
+        ins = f"{mnem} $f1, $f2, $f3"
+        opcode = _encode_one(ins)
+        sb.add_thunk(tname, [
+            "\tldt\t$f1, 0($16)",
+            "\tldt\t$f2, 8($16)",
+            "\tldt\t$f3, 16($16)",
+            f"\t{ins}",
+            "\tstt\t$f3, 24($16)",
+            "\tret\t$31, ($26), 1",
+        ])
+        for idx, x in enumerate([0, 0x8000000000000000, f64_bits(1.0), f64_bits(-1.0), 0x8000000000000001, 0x7ff8000000000000]):
+            src, orig = 0x1111222233334444, 0x5555666677778888
+            fp_cases.append(_case(tname, f"fp.ieee.fcmov.{mnem}.{idx}", "alpha.inst.fp_misc",
+                                  opcode, in0=x, in1=src, in2=orig, exp0=src if pred(x) else orig))
 
     sb.add_thunk("thk_fp_lds_sts", [
         "\tldq\t$1, 40($16)",
@@ -899,6 +1158,64 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
     w32 = 0x3f800001
     fp_cases.append(_case("thk_fp_lds_sts", "fp.ieee.lds_sts.0", "alpha.inst.fp_misc",
                           _encode_one("lds $f1, 80($1)"), in0=w32, exp0=alpha_sts_mem(alpha_lds_reg(w32))))
+
+    # LDS MAP_S exact 64-bit register layout (SRM v6 §2.2.6.1 Table 2-2, §4.8.3)
+    sb.add_thunk("thk_fp_lds_map", [
+        "\tldq\t$1, 40($16)",
+        "\tldq\t$2, 0($16)",
+        "\tstl\t$2, 80($1)",
+        "\tlds\t$f1, 80($1)",
+        "\tstt\t$f1, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    for idx, w in enumerate([0x00000000, 0x80000000, 0x00000001, 0x3f800000, 0x40000000, 0x7f800000, 0x7fc00001]):
+        fp_cases.append(_case("thk_fp_lds_map", f"fp.ieee.lds_map.{idx}", "alpha.inst.fp_misc",
+                              _encode_one("lds $f1, 80($1)"), in0=w, exp0=alpha_lds_reg(w)))
+
+    # MF_FPCR / MT_FPCR: DYN roundtrip and INE/SUM status flag updates (SRM v6 §4.7.7)
+    sb.add_thunk("thk_fpcr_dyn", [
+        "\tldt\t$f10, 0($16)",
+        "\texcb",
+        "\tmt_fpcr\t$f10",
+        "\texcb",
+        "\tmf_fpcr\t$f11",
+        "\texcb",
+        "\tstt\t$f11, 24($16)",
+        "\tldq\t$1, 24($16)",
+        "\tsrl\t$1, 58, $1",
+        "\tand\t$1, 3, $1",     # extract FPCR<DYN> bits <59:58>
+        "\tstq\t$1, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    for idx, dyn in enumerate([0, 2]):
+        fp_cases.append(_case("thk_fpcr_dyn", f"fp.ieee.fpcr.dyn.{idx}", "alpha.inst.fpcr",
+                              _encode_one("mf_fpcr $f11"), in0=dyn << 58, exp0=dyn))
+
+    sb.add_thunk("thk_fpcr_ine", [
+        "\tldt\t$f10, 16($16)",  # clean FPCR with DYN=RN, status bits cleared
+        "\texcb",
+        "\tmt_fpcr\t$f10",
+        "\texcb",
+        "\tldt\t$f1, 0($16)",
+        "\tldt\t$f2, 8($16)",
+        "\taddt\t$f1, $f2, $f3",
+        "\ttrapb",
+        "\texcb",
+        "\tmf_fpcr\t$f11",
+        "\texcb",
+        "\tstt\t$f11, 24($16)",
+        "\tldq\t$1, 24($16)",
+        "\tsrl\t$1, 56, $1",
+        "\tand\t$1, 1, $1",     # FPCR<INE> bit 56
+        "\tstq\t$1, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    fp_cases.append(_case("thk_fpcr_ine", "fp.ieee.fpcr.ine.exact", "alpha.inst.fpcr",
+                          _encode_one("mf_fpcr $f11"),
+                          in0=f64_bits(1.0), in1=f64_bits(2.0), in2=2 << 58, exp0=0))
+    fp_cases.append(_case("thk_fpcr_ine", "fp.ieee.fpcr.ine.inexact", "alpha.inst.fpcr",
+                          _encode_one("mf_fpcr $f11"),
+                          in0=f64_bits(1.0), in1=f64_bits(1e-16), in2=2 << 58, exp0=1))
 
     sb.add_group("fp.ieee", CAP_ALPHA_BASE | CAP_ALPHA_FPU, 0, 0, fp_cases)
 
@@ -924,9 +1241,20 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
             exp = ieee_arith_alpha(op, False, a, b, RND_MINUS)
             inf_cases.append(_case(tname, f"fp.ieee_inf.{_san(mnem)}.{idx}", "alpha.inst.fp_ieee_inf_round",
                                    opcode, in0=a, in1=b, exp0=exp))
+    # Dynamic +Inf rounding (FPCR<DYN> = 3 with addt/d, subt/d)
+    for op in ("add", "sub"):
+        tname = f"thk_fp_{op}t_d"
+        opcode = _encode_one(f"{op}t/d $f1, $f2, $f3")
+        for idx, (a, b) in enumerate([
+            (f64_bits(1.0), f64_bits(1.0 / 3.0)),
+            (f64_bits(-1.0), f64_bits(1.0 / 3.0)),
+        ]):
+            exp = ieee_arith_alpha(op, False, a, b, RND_PLUS)
+            inf_cases.append(_case(tname, f"fp.ieee_inf.{op}t_dp.{idx}", "alpha.inst.fp_ieee_inf_round",
+                                   opcode, in0=a, in1=b, in2=FPCR_DYN[RND_PLUS], exp0=exp))
     sb.add_group("fp.ieee_inf", CAP_ALPHA_BASE | CAP_ALPHA_FPU | CAP_ALPHA_INF_RND, 0, 0, inf_cases)
 
-    # 8. VAX floating point (F and G)
+    # 8. VAX floating point (F, G, D converts, compares, and LDF/STF/LDG/STG memory layout)
     vax_cases = []
     from fractions import Fraction
     vax_f_vals = [vax_pack(Fraction(x), "f") for x in (1, -1, 2, 3, -5)] + [vax_pack(Fraction(1, 3), "f")]
@@ -951,26 +1279,87 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
                 vax_cases.append(_case(tname, f"fp.vax.{mnem}.{idx}", "alpha.inst.fp_vax",
                                        opcode, in0=a, in1=b, exp0=vax_pack(r, fmt, RND_VAX)))
 
-    sb.add_thunk("thk_vax_cmpglt", [
-        "\tldt\t$f1, 0($16)",
-        "\tldt\t$f2, 8($16)",
-        "\tcmpglt\t$f1, $f2, $f3",
-        "\tstt\t$f3, 24($16)",
-        "\tret\t$31, ($26), 1",
-    ])
-    vax_cases.append(_case("thk_vax_cmpglt", "fp.vax.cmpg.0", "alpha.inst.fp_vax",
-                           _encode_one("cmpglt $f1, $f2, $f3"),
-                           in0=vax_g_vals[1], in1=vax_g_vals[0], exp0=0x4000000000000000))
+    # VAX chopped rounding (/c)
+    for fmt, vvals, dec in (("f", vax_f_vals, vax_f_decode), ("g", vax_g_vals, vax_g_decode)):
+        mnem = f"add{fmt}/c"
+        tname = f"thk_vax_{_san(mnem)}"
+        ins = f"{mnem} $f1, $f2, $f3"
+        sb.add_thunk(tname, [
+            "\tldt\t$f1, 0($16)", "\tldt\t$f2, 8($16)", f"\t{ins}", "\ttrapb", "\tstt\t$f3, 24($16)", "\tret\t$31, ($26), 1",
+        ])
+        a, b = vvals[0], vvals[5]
+        vax_cases.append(_case(tname, f"fp.vax.add{fmt}.c.0", "alpha.inst.fp_vax",
+                               _encode_one(ins), in0=a, in1=b,
+                               exp0=vax_pack(dec(a) + dec(b), fmt, RND_CHOPPED)))
 
-    sb.add_thunk("thk_vax_cvtgf", [
-        "\tldt\t$f1, 0($16)",
-        "\tcvtgf\t$f1, $f2",
-        "\tstt\t$f2, 24($16)",
-        "\tret\t$31, ($26), 1",
+    # All 3 VAX compares: cmpgeq, cmpglt, cmpgle
+    for cmpop, pred in [
+        ("cmpgeq", lambda a, b: a == b),
+        ("cmpglt", lambda a, b: a < b),
+        ("cmpgle", lambda a, b: a <= b),
+    ]:
+        tname = f"thk_vax_{cmpop}"
+        ins = f"{cmpop} $f1, $f2, $f3"
+        sb.add_thunk(tname, [
+            "\tldt\t$f1, 0($16)", "\tldt\t$f2, 8($16)", f"\t{ins}", "\tstt\t$f3, 24($16)", "\tret\t$31, ($26), 1",
+        ])
+        for idx, (a, b) in enumerate([(vax_g_vals[1], vax_g_vals[0]), (vax_g_vals[0], vax_g_vals[0]), (vax_g_vals[3], vax_g_vals[0])]):
+            vax_cases.append(_case(tname, f"fp.vax.cmpg.{cmpop}.{idx}", "alpha.inst.fp_vax",
+                                   _encode_one(ins), in0=a, in1=b,
+                                   exp0=0x4000000000000000 if pred(vax_g_decode(a), vax_g_decode(b)) else 0))
+
+    # All VAX conversions: cvtgf, cvtgd, cvtdg, cvtgq, cvtgq/c, cvtqf, cvtqg
+    vax_d_third = vax_pack(Fraction(1, 3), "d", RND_VAX)
+    vax_g_half = vax_pack(Fraction(5, 2), "g", RND_VAX)
+    vax_g_nhalf = vax_pack(Fraction(-5, 2), "g", RND_VAX)
+    vax_cvt_specs = [
+        ("cvtgf",   "fp.vax.cvt.gf",   lambda x: vax_pack(vax_g_decode(x), "f", RND_VAX), [vax_g_vals[5], vax_g_vals[4]]),
+        ("cvtgd",   "fp.vax.cvt.gd",   lambda x: vax_pack(vax_g_decode(x), "d", RND_VAX), [vax_g_vals[0], vax_g_vals[5]]),
+        ("cvtdg",   "fp.vax.cvt.dg",   lambda x: vax_pack(vax_d_decode(x), "g", RND_VAX), [vax_d_third, vax_pack(Fraction(-7, 4), "d", RND_VAX)]),
+        ("cvtgq",   "fp.vax.cvt.gq",   lambda x: alpha_cvtgq(x, RND_VAX),                 [vax_g_half, vax_g_nhalf, vax_g_vals[3]]),
+        ("cvtgq/c", "fp.vax.cvt.gqc",  lambda x: alpha_cvtgq(x, RND_CHOPPED),             [vax_g_half, vax_g_nhalf]),
+        ("cvtqf",   "fp.vax.cvt.qf",   lambda x: vax_pack(Fraction(sext(x, 64)), "f", RND_VAX), [0, 42, (-7) & MASK64]),
+        ("cvtqg",   "fp.vax.cvt.qg",   lambda x: vax_pack(Fraction(sext(x, 64)), "g", RND_VAX), [0, 123456789, (-987654321) & MASK64]),
+    ]
+    for mnem, cid_base, ref_fn, inputs in vax_cvt_specs:
+        tname = f"thk_vax_{_san(mnem)}"
+        ins = f"{mnem} $f1, $f2"
+        sb.add_thunk(tname, [
+            "\tldt\t$f1, 0($16)", f"\t{ins}", "\ttrapb", "\tstt\t$f2, 24($16)", "\tret\t$31, ($26), 1",
+        ])
+        for idx, x in enumerate(inputs):
+            vax_cases.append(_case(tname, f"{cid_base}.{idx}", "alpha.inst.fp_vax",
+                                   _encode_one(ins), in0=x, exp0=ref_fn(x)))
+
+    # VAX memory ops: LDF/STF (MAP_F incl. exp=0xff!) and LDG/STG (16-bit word-swap)
+    sb.add_thunk("thk_vax_ldf", [
+        "\tldq\t$1, 40($16)", "\tldq\t$2, 0($16)", "\tstl\t$2, 104($1)",
+        "\tldf\t$f1, 104($1)", "\tstt\t$f1, 24($16)", "\tret\t$31, ($26), 1",
     ])
-    vax_cases.append(_case("thk_vax_cvtgf", "fp.vax.cvt.0", "alpha.inst.fp_vax",
-                           _encode_one("cvtgf $f1, $f2"),
-                           in0=vax_g_vals[5], exp0=vax_pack(vax_g_decode(vax_g_vals[5]), "f", RND_VAX)))
+    for idx, m32 in enumerate([0x00000000, 0x00000080, 0x00004080, 0x12347fff, 0xabcd8080]):
+        vax_cases.append(_case("thk_vax_ldf", f"fp.vax.ldf_stf.ldf.{idx}", "alpha.inst.fp_vax_mem",
+                               _encode_one("ldf $f1, 104($1)"), in0=m32, exp0=alpha_ldf_reg(m32)))
+    sb.add_thunk("thk_vax_stf", [
+        "\tldq\t$1, 40($16)", "\tldq\t$2, 0($16)", "\tstl\t$2, 104($1)",
+        "\tldf\t$f1, 104($1)", "\tstf\t$f1, 108($1)",
+        "\tldl\t$3, 108($1)", "\tzapnot\t$3, 15, $3", "\tstq\t$3, 24($16)", "\tret\t$31, ($26), 1",
+    ])
+    vax_cases.append(_case("thk_vax_stf", "fp.vax.ldf_stf.stf.0", "alpha.inst.fp_vax_mem",
+                           _encode_one("stf $f1, 108($1)"), in0=0x12347fff, exp0=alpha_stf_mem(alpha_ldf_reg(0x12347fff))))
+
+    sb.add_thunk("thk_vax_ldg", [
+        "\tldq\t$1, 40($16)", "\tldq\t$2, 0($16)", "\tstq\t$2, 112($1)",
+        "\tldg\t$f1, 112($1)", "\tstt\t$f1, 24($16)", "\tret\t$31, ($26), 1",
+    ])
+    sb.add_thunk("thk_vax_stg", [
+        "\tldq\t$1, 40($16)", "\tldq\t$2, 0($16)", "\tstq\t$2, 112($1)",
+        "\tldg\t$f1, 112($1)", "\tstg\t$f1, 120($1)",
+        "\tldq\t$3, 120($1)", "\tstq\t$3, 24($16)", "\tret\t$31, ($26), 1",
+    ])
+    vax_cases.append(_case("thk_vax_ldg", "fp.vax.ldg_stg.ldg.0", "alpha.inst.fp_vax_mem",
+                           _encode_one("ldg $f1, 112($1)"), in0=0x1111222233334444, exp0=alpha_ldg_reg(0x1111222233334444)))
+    vax_cases.append(_case("thk_vax_stg", "fp.vax.ldg_stg.stg.0", "alpha.inst.fp_vax_mem",
+                           _encode_one("stg $f1, 120($1)"), in0=0x1111222233334444, exp0=alpha_stg_mem(alpha_ldg_reg(0x1111222233334444))))
     sb.add_group("fp.vax", CAP_ALPHA_BASE | CAP_ALPHA_FPU, 0, 0, vax_cases)
 
     # 9. Trap tests (require CAP_ALPHA_TRAPS — run on testalphapal, SRM, and POSIX!)
@@ -989,6 +1378,26 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
             tname, f"{cid}.0", spec, _encode_one(f"{mnem} $1, $2, $3"),
             in0=a, in1=b, exp0=0x0060, exp_trap=OG_TRAP_ARITH,
         ))
+    # FP traps: CMPTUN on NaN (SRM v6 §4.10.8), CVTQL/V overflow, CVTTQ/V overflow
+    sb.add_thunk("thk_trap_cmptun_nan", [
+        "\tldt\t$f1, 0($16)", "\tldt\t$f2, 8($16)",
+        "\tcmptun\t$f1, $f2, $f3", "\ttrapb",
+        "\tstt\t$f3, 24($16)", "\tret\t$31, ($26), 1",
+    ])
+    trap_cases.append(_case("thk_trap_cmptun_nan", "trap.fp.cmptun_nan.0", "alpha.inst.fp_ieee_cmp",
+                            _encode_one("cmptun $f1, $f2, $f3"),
+                            in0=0x7ff8000000000000, in1=f64_bits(1.0), exp0=0x0060, exp_trap=OG_TRAP_ARITH))
+    trap_cases.append(_case("thk_fp_cvtql_v", "trap.fp.cvtql_v.0", "alpha.inst.fp_ieee_cvt",
+                            _encode_one("cvtql/v $f1, $f2"),
+                            in0=0x0000000100000000, exp0=0x0060, exp_trap=OG_TRAP_ARITH))
+    sb.add_thunk("thk_trap_cvttq_v", [
+        "\tldt\t$f1, 0($16)", "\tcvttq/v\t$f1, $f2", "\ttrapb",
+        "\tstt\t$f2, 24($16)", "\tret\t$31, ($26), 1",
+    ])
+    trap_cases.append(_case("thk_trap_cvttq_v", "trap.fp.cvttq_v.0", "alpha.inst.fp_ieee_cvt",
+                            _encode_one("cvttq/v $f1, $f2"),
+                            in0=f64_bits(1e20), exp0=0x0060, exp_trap=OG_TRAP_ARITH))
+
     # Reserved opcode -> OPCDEC (0x13e0)
     sb.add_thunk("thk_trap_opcdec", [
         "\t.long\t0x04000000",
@@ -996,15 +1405,31 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
     ])
     trap_cases.append(_case("thk_trap_opcdec", "trap.illegal.opcdec.0", "alpha.behav.opcdec_trap",
                             0x04000000, exp0=0x13e0, exp_trap=OG_TRAP_ILLEGAL))
-    # Unaligned ldq -> UNALIGN (0x11e0)
+    # Unaligned ldq, ldl, ldt -> UNALIGN (0x11e0)
     sb.add_thunk("thk_trap_unalign_ldq", [
         "\tldq\t$1, 40($16)",
         "\tldq\t$2, 3($1)",
         "\tstq\t$2, 24($16)",
         "\tret\t$31, ($26), 1",
     ])
+    sb.add_thunk("thk_trap_unalign_ldl", [
+        "\tldq\t$1, 40($16)",
+        "\tldl\t$2, 1($1)",
+        "\tstq\t$2, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    sb.add_thunk("thk_trap_unalign_ldt", [
+        "\tldq\t$1, 40($16)",
+        "\tldt\t$f2, 2($1)",
+        "\tstt\t$f2, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
     trap_cases.append(_case("thk_trap_unalign_ldq", "trap.mem.unalign_ldq.0", "alpha.behav.unalign_trap",
                             _encode_one("ldq $2, 3($1)"), exp0=0x11e0, exp_trap=OG_TRAP_UNALIGN))
+    trap_cases.append(_case("thk_trap_unalign_ldl", "trap.mem.unalign_ldl.0", "alpha.behav.unalign_trap",
+                            _encode_one("ldl $2, 1($1)"), exp0=0x11e0, exp_trap=OG_TRAP_UNALIGN))
+    trap_cases.append(_case("thk_trap_unalign_ldt", "trap.mem.unalign_ldt.0", "alpha.behav.unalign_trap",
+                            _encode_one("ldt $f2, 2($1)"), exp0=0x11e0, exp_trap=OG_TRAP_UNALIGN))
     sb.add_group("trap.core", CAP_ALPHA_BASE | CAP_ALPHA_TRAPS, 0, 0, trap_cases)
 
     # 10. EV4-only trap test: addt/m raises FEN (0x17e0) on EV4 (excluded on EV5/EV6!)
