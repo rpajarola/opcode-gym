@@ -33,6 +33,8 @@ from tools.coverage import compute_counts, load_coverage
 CAP_PPC_BASE = 1 << 0
 CAP_PPC_FPU = 1 << 1
 CAP_PPC_601 = 1 << 2
+CAP_PPC_OPT_GFX = 1 << 3
+CAP_PPC_TB = 1 << 4
 CAP_PPC_PRIV = 1 << 6
 CAP_PPC_TRAPS = 1 << 7
 
@@ -263,10 +265,11 @@ ppc_detect_priv:
 
 	cmplwi	r9, 0x0001
 	bne	2f
-	ori	r8, r8, 4			/* CAP_PPC_601 */
+	ori	r8, r8, 4			/* CAP_PPC_601 (no OPT_GFX, no mftb) */
 	ldaddr	r7, str_cpu_601
 	b	9f
 2:
+	ori	r8, r8, 0x18			/* CAP_PPC_OPT_GFX | CAP_PPC_TB on non-601 */
 	cmplwi	r9, 0x0003
 	bne	3f
 	ldaddr	r7, str_cpu_603
@@ -768,6 +771,16 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
     for idx, a in enumerate([0, 1, 100, (-7) & MASK32, 0x12345678]):
         md_cases.append(_case("thk_mulli", f"int.muldiv.mulli.{idx}", "ppc.inst.muldiv",
                               _encode_one("mulli r6, r4, -13"), in0=a, exp0=(sext(a, 32) * -13) & MASK32))
+
+    # PEM Ch.8 divw/divwu edge cases: 0x80000000/-1 and divide-by-0 MUST NOT trap (rD undefined)
+    sb.add_thunk("thk_div_edge", [
+        "\tld32\tr4, 0x80000000", "\tli\tr5, -1", "\tdivw\tr6, r4, r5",
+        "\tli\tr4, 42", "\tli\tr5, 0", "\tdivw\tr6, r4, r5",
+        "\tdivwu\tr6, r4, r5",
+        "\tli\tr6, 0x5a5a", "\tli\tr7, 0", "\tstw\tr7, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
+    md_cases.append(_case("thk_div_edge", "int.muldiv.div_edge.0", "ppc.inst.muldiv",
+                          _encode_one("divw r6, r4, r5"), exp0=0x5a5a))
     sb.add_group("int.muldiv", CAP_PPC_BASE, 0, 0, md_cases)
 
     # 5. Memory, Byte-Reversed, and Atomic lwarx/stwcx.
@@ -839,6 +852,35 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
                            _encode_one("lwzux r9, r11, r8"),
                            exp0=0xaabbccdd ^ 0xaa ^ 0xffffccdd ^ 0x55667788))
 
+    # Remaining mandatory indexed & indexed-update int loads/stores:
+    # lbzx, lbzux, lhzx, lhzu, lhzux, lhax, lhaux, stbux, sthx, sthux, stwx
+    sb.add_thunk("thk_idx_rest", [
+        "\tlwz\tr10, 44(r3)",
+        "\tmr\tr11, r10",
+        "\tli\tr8, 200", "\tli\tr4, 0x7a", "\tstbux\tr4, r11, r8",     # r11=+200, mem[200]=0x7a
+        "\tli\tr8, 2",   "\tld32\tr4, 0x8182", "\tsthx\tr4, r11, r8",  # mem[202..203]=0x8182
+        "\tli\tr8, 4",   "\tld32\tr4, 0x9192", "\tsthux\tr4, r11, r8", # r11=+204, mem[204..205]=0x9192
+        "\tli\tr8, 4",   "\tld32\tr4, 0xdeadbeef", "\tstwx\tr4, r11, r8", # mem[208..211]=0xdeadbeef
+        "\tli\tr8, 200", "\tlbzx\tr5, r10, r8",                        # 0x7a
+        "\tmr\tr11, r10",
+        "\tli\tr8, 200", "\tlbzux\tr6, r11, r8",                       # 0x7a, r11=+200
+        "\tli\tr8, 2",   "\tlhzx\tr7, r11, r8",                        # 0x8182
+        "\tlhzu\tr9, 2(r11)",                                          # 0x8182, r11=+202
+        "\tli\tr8, 2",   "\tlhzux\tr12, r11, r8",                      # 0x9192, r11=+204
+        "\tli\tr8, 0",   "\tlhax\tr4, r11, r8",                        # 0xffff9192
+        "\tli\tr8, 4",   "\tlhaux\tr8, r11, r8",                       # 0xffffdead, r11=+208
+        "\txor\tr5, r5, r6",
+        "\txor\tr5, r5, r7",
+        "\txor\tr5, r5, r9",
+        "\txor\tr5, r5, r12",
+        "\txor\tr5, r5, r4",
+        "\txor\tr5, r5, r8",
+        "\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr5, 28(r3)", "\tblr",
+    ])
+    mem_cases.append(_case("thk_idx_rest", "mem.loadstore.idx_rest.0", "ppc.inst.loadstore",
+                           _encode_one("lhaux r8, r11, r8"),
+                           exp0=0x7a ^ 0x7a ^ 0x8182 ^ 0x8182 ^ 0x9192 ^ 0xffff9192 ^ 0xffffdead))
+
     # Barriers smoke test (sync, eieio, isync)
     sb.add_thunk("thk_barriers", [
         "\tsync", "\teieio", "\tisync",
@@ -877,6 +919,29 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
     ])
     mem_cases.append(_case("thk_lswi_stswi", "mem.loadstore.lswi_stswi.0", "ppc.inst.loadstore_multi_str",
                            _encode_one("lswi r7, r11, 6"), exp0=0x1122334455660000))
+
+    # lswi / stswi with NB = 0 -> MUST transfer 32 bytes (8 registers, PEM Table 4-17)!
+    sb.add_thunk("thk_lswi_nb0", [
+        "\tstwu\tr1, -48(r1)",
+        "\tstmw\tr20, 12(r1)",
+        "\tlwz\tr10, 44(r3)", "\taddi\tr11, r10, 256",
+        "\tld32\tr20, 0x01020304", "\tld32\tr21, 0x11121314",
+        "\tld32\tr22, 0x21222324", "\tld32\tr23, 0x31323334",
+        "\tld32\tr24, 0x41424344", "\tld32\tr25, 0x51525354",
+        "\tld32\tr26, 0x61626364", "\tld32\tr27, 0x71727374",
+        "\tstswi\tr20, r11, 0",                 # stores 32 bytes!
+        "\tli\tr20, 0", "\tli\tr21, 0", "\tli\tr22, 0", "\tli\tr23, 0",
+        "\tli\tr24, 0", "\tli\tr25, 0", "\tli\tr26, 0", "\tli\tr27, 0",
+        "\tlswi\tr20, r11, 0",                  # loads 32 bytes!
+        "\txor\tr5, r20, r21", "\txor\tr5, r5, r22", "\txor\tr5, r5, r23",
+        "\txor\tr6, r24, r25", "\txor\tr6, r6, r26", "\txor\tr6, r6, r27",
+        "\tstw\tr5, 24(r3)", "\tstw\tr6, 28(r3)",
+        "\tlmw\tr20, 12(r1)", "\taddi\tr1, r1, 48", "\tblr",
+    ])
+    mem_cases.append(_case("thk_lswi_nb0", "mem.loadstore.lswi_nb0.0", "ppc.inst.loadstore_multi_str",
+                           _encode_one("lswi r20, r11, 0"),
+                           exp0=((0x01020304 ^ 0x11121314 ^ 0x21222324 ^ 0x31323334) << 32)
+                                | (0x41424344 ^ 0x51525354 ^ 0x61626364 ^ 0x71727374)))
 
     # Byte-reversed lwbrx/stwbrx and lhbrx/sthbrx
     sb.add_thunk("thk_brx", [
@@ -1068,6 +1133,27 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
     br_cases.append(_case("thk_blrl_beqlr", "flow.branch.blrl_beqlr.0", "ppc.inst.branches",
                           _encode_one("blrl"), exp0=15))
 
+    # Conditional bcctr (beqctr / bnectr) and bcl (PEM Table 4-21)
+    sb.add_thunk("thk_bcctr_bcl", [
+        "\tmflr\tr0", "\tstwu\tr1, -16(r1)", "\tstw\tr0, 12(r1)",
+        "\tli\tr6, 0",
+        "\tcmpwi\tr6, 0",                       # CR0[EQ] = 1
+        "\tbcl\t12, 2, 1f",                     # taken conditional branch & link!
+        "\taddi\tr6, r6, 100",                  # skipped
+        "1:\tmflr\tr4",
+        "\taddi\tr5, r4, 2f - 1b + 4",          # 2f is relative to bcl+4 (=r4)
+        "\tmtctr\tr5",
+        "\tbnectr",                             # NOT taken (EQ=1)
+        "\taddi\tr6, r6, 10",
+        "\tbeqctr",                             # TAKEN -> jumps to 2f
+        "\taddi\tr6, r6, 200",                  # skipped
+        "2:\taddi\tr6, r6, 7",
+        "\tli\tr7, 0", "\tstw\tr7, 24(r3)", "\tstw\tr6, 28(r3)",
+        "\tlwz\tr0, 12(r1)", "\tmtlr\tr0", "\taddi\tr1, r1, 16", "\tblr",
+    ])
+    br_cases.append(_case("thk_bcctr_bcl", "flow.branch.bcctr_bcl.0", "ppc.inst.branches",
+                          _encode_one("beqctr"), exp0=17))
+
     # Not-taken tw / twi (false TO conditions MUST NOT trap!)
     sb.add_thunk("thk_trap_notaken", [
         "\tli\tr4, 10", "\tli\tr5, -1",
@@ -1083,15 +1169,25 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
                           _encode_one("twi 4, r4, 11"), exp0=0x5a5a))
     sb.add_group("flow.branch", CAP_PPC_BASE, 0, 0, br_cases)
 
-    # 7. Arch edge: r0 as literal 0 in addi
+    # 7. Arch edge: r0 as literal 0 in addi & indexed load/store
     sb.add_thunk("thk_r0_base", [
         "\tlwz\tr0, 4(r3)",             # load non-zero value into r0!
         "\taddi\tr6, r0, 0x1234",       # MUST compute 0 + 0x1234, ignoring r0!
         "\tli\tr7, 0", "\tstw\tr7, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
     ])
+    sb.add_thunk("thk_r0_idx", [
+        "\tlwz\tr10, 44(r3)",
+        "\tld32\tr4, 0x13579bdf",
+        "\tld32\tr0, 0xdeadbeef",       # non-zero r0 MUST be treated as literal 0 in rA!
+        "\tstwx\tr4, r0, r10",          # EA = 0 + r10
+        "\tlwzx\tr6, r0, r10",          # EA = 0 + r10
+        "\tli\tr7, 0", "\tstw\tr7, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
     sb.add_group("arch.edge", CAP_PPC_BASE, 0, 0, [
         _case("thk_r0_base", "arch.edge.r0_base.0", "ppc.behav.r0_zero_base",
               _encode_one("addi r6, r0, 0x1234"), in0=0x55aa55aa, exp0=0x1234),
+        _case("thk_r0_idx", "arch.edge.r0_idx.0", "ppc.behav.r0_zero_base",
+              _encode_one("lwzx r6, r0, r10"), exp0=0x13579bdf),
     ])
 
     # 8. IEEE-754 Floating Point
@@ -1209,7 +1305,7 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
                           _encode_one("lfsx f2, r10, r8"), in0=f64_bits(-3.75),
                           exp0=(sp_15 << 32) | sp_15))
 
-    # fctiwz (truncate to 32-bit signed int in low word of FPR)
+    # fctiwz (truncate to 32-bit signed int in low word of FPR, incl. PEM App. D.4.2 saturation!)
     sb.add_thunk("thk_fp_fctiwz", [
         "\tlwz\tr10, 44(r3)",
         "\tlfd\tf1, 0(r3)", "\tfctiwz\tf2, f1",
@@ -1220,6 +1316,15 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
     for idx, (fv, iv) in enumerate([(42.9, 42), (-42.9, (-42) & MASK32), (0.0, 0)]):
         fp_cases.append(_case("thk_fp_fctiwz", f"fp.ieee.fctiwz.{idx}", "ppc.inst.fp_cmp_cvt",
                               _encode_one("fctiwz f2, f1"), in0=f64_bits(fv), exp0=iv))
+    for tag, bits, exp_i in [
+        ("pos_ovf", f64_bits(3e9),         0x7fffffff),
+        ("neg_ovf", f64_bits(-3e9),        0x80000000),
+        ("pos_inf", 0x7ff0000000000000,    0x7fffffff),
+        ("neg_inf", 0xfff0000000000000,    0x80000000),
+        ("qnan",    0x7ff8000000000000,    0x80000000),
+    ]:
+        fp_cases.append(_case("thk_fp_fctiwz", f"fp.ieee.fctiwz_sat.{tag}", "ppc.inst.fp_cmp_cvt",
+                              _encode_one("fctiwz f2, f1"), in0=bits, exp0=exp_i))
 
     # fcmpu -> CR0 nibble (8=LT, 4=GT, 2=EQ, 1=FU/NaN)
     sb.add_thunk("thk_fp_fcmpu", [
@@ -1366,6 +1471,34 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
                             _encode_one("div r6, r4, r8"), in0=0x0000000000000064, in1=7,
                             exp0=(14 << 32) | 2))
 
+    # PPC601 divs (signed 32/32 -> quot in rD, rem in MQ) & divso (0x80000000/-1 -> rD=0x80000000, MQ=0, OV=SO=1)
+    sb.add_thunk("thk_601_divs", [
+        "\tlwz\tr4, 4(r3)", "\tlwz\tr5, 12(r3)",
+        "\tdivs\tr6, r4, r5", "\tmfspr\tr7, mq",
+        "\tstw\tr6, 24(r3)", "\tstw\tr7, 28(r3)", "\tblr",
+    ])
+    for idx, (a, b, q, rem) in enumerate([
+        (100, 7, 14, 2),
+        ((-100) & MASK32, 7, (-14) & MASK32, (-2) & MASK32),
+        (100, (-7) & MASK32, (-14) & MASK32, 2),
+        ((-100) & MASK32, (-7) & MASK32, 14, (-2) & MASK32),
+    ]):
+        p601_cases.append(_case("thk_601_divs", f"int.ppc601.divs_mq.{idx}", "ppc.inst.ppc601_power",
+                                _encode_one("divs r6, r4, r5"), in0=a, in1=b, exp0=(q << 32) | rem))
+
+    sb.add_thunk("thk_601_divso", [
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tld32\tr4, 0x80000000", "\tli\tr5, -1",
+        "\tdivso\tr6, r4, r5",
+        "\tmfspr\tr7, mq",
+        "\tmfxer\tr8", "\trlwinm\tr8, r8, 2, 30, 31",
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tor\tr7, r7, r8",                             # MQ==0 | (OV=1,SO=1 -> 3)
+        "\tstw\tr6, 24(r3)", "\tstw\tr7, 28(r3)", "\tblr",
+    ])
+    p601_cases.append(_case("thk_601_divso", "int.ppc601.divs_mq.ovf", "ppc.inst.ppc601_power",
+                            _encode_one("divso r6, r4, r5"), exp0=(0x80000000 << 32) | 3))
+
     # PPC601 maskg / maskir
     sb.add_thunk("thk_601_mask", [
         "\tli\tr4, 8", "\tli\tr5, 23", "\tmaskg\tr6, r4, r5",   # 0x00ffff00
@@ -1373,8 +1506,217 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
         "\tmaskir\tr8, r7, r6",                                  # 0xaa3456dd
         "\tstw\tr6, 24(r3)", "\tstw\tr8, 28(r3)", "\tblr",
     ])
-    p601_cases.append(_case("thk_601_mask", "int.ppc601.mask.0", "ppc.inst.ppc601_power",
+    p601_cases.append(_case("thk_601_mask", "int.ppc601.mask.0", "ppc.inst.ppc601_shift_str",
                             _encode_one("maskg r6, r4, r5"), exp0=0x00ffff00aa3456dd))
+
+    # PPC601 rlmi (rotate left by rB[27:31] & mask insert)
+    sb.add_thunk("thk_601_rlmi", [
+        "\tlwz\tr6, 4(r3)", "\tlwz\tr4, 12(r3)", "\tlwz\tr5, 20(r3)",
+        "\trlmi\tr6, r4, r5, 8, 23",
+        "\tli\tr7, 0", "\tstw\tr7, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
+    rlmi_m = _ppc_mask(8, 23)
+    for idx, (dst, src, sh) in enumerate([(0xaabbccdd, 0x12345678, 8), (0x11223344, 0xdeadbeef, 12)]):
+        p601_cases.append(_case("thk_601_rlmi", f"int.ppc601.rlmi.{idx}", "ppc.inst.ppc601_shift_str",
+                                _encode_one("rlmi r6, r4, r5, 8, 23"), in0=dst, in1=src, in2=sh,
+                                exp0=(_rotl32(src, sh) & rlmi_m) | (dst & (~rlmi_m & MASK32))))
+
+    # PPC601 rrib (rotate bit 0 of rS right by rB[27:31] and insert into rA)
+    sb.add_thunk("thk_601_rrib", [
+        "\tlwz\tr6, 4(r3)", "\tlwz\tr4, 12(r3)", "\tlwz\tr5, 20(r3)",
+        "\trrib\tr6, r4, r5",
+        "\tli\tr7, 0", "\tstw\tr7, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
+    for idx, (dst, src, sh) in enumerate([
+        (0x00000000, 0x80000000, 0),
+        (0x00000000, 0x80000000, 7),
+        (0xffffffff, 0x7fffffff, 15),
+    ]):
+        bit = (src >> 31) & 1
+        pos = 31 - (sh & 31)
+        exp = (dst & ~(1 << pos)) | (bit << pos)
+        p601_cases.append(_case("thk_601_rrib", f"int.ppc601.rrib.{idx}", "ppc.inst.ppc601_shift_str",
+                                _encode_one("rrib r6, r4, r5"), in0=dst, in1=src, in2=sh, exp0=exp & MASK32))
+
+    # PPC601 15 MQ-coupled shifts (MPC601UM Table 3-7 / MPR601UM-01 Ch.3)
+    # Thunks return (MQ_out << 32) | rA_out (or with CA in bit 31 of high word for sraq/sraiq/srea)
+    def _m_left(n: int) -> int:
+        return MASK32 if n == 0 else ((MASK32 << n) & MASK32)
+
+    def _m_right(n: int) -> int:
+        return MASK32 if n == 0 else (MASK32 >> n)
+
+    def _model_mq_shift(mnem: str, rs: int, mq0: int, sh_val: int) -> int:
+        n = sh_val & 31
+        b26 = (sh_val >> 5) & 1
+        if mnem == "slq":
+            rot = _rotl32(rs, n)
+            m = 0 if b26 else _m_left(n)
+            return (rot << 32) | (rot & m)
+        if mnem == "sliq":
+            rot = _rotl32(rs, n)
+            return (rot << 32) | (rot & _m_left(n))
+        if mnem == "sle":
+            rot = _rotl32(rs, n)
+            return (rot << 32) | (rot & _m_left(n))
+        if mnem == "sllq":
+            rot = _rotl32(rs, n)
+            if b26 == 0:
+                m = _m_left(n)
+                ra = (rot & m) | (mq0 & (~m & MASK32))
+            else:
+                m = 0 if n == 0 else ((1 << n) - 1)
+                ra = mq0 & (~m & MASK32)
+            return (mq0 << 32) | ra
+        if mnem in ("slliq", "sleq"):
+            rot = _rotl32(rs, n)
+            m = _m_left(n)
+            ra = (rot & m) | (mq0 & (~m & MASK32))
+            return (rot << 32) | ra
+        if mnem == "srq":
+            rot = _rotl32(rs, (32 - n) & 31)
+            m = 0 if b26 else _m_right(n)
+            return (rot << 32) | (rot & m)
+        if mnem in ("sriq", "sre"):
+            rot = _rotl32(rs, (32 - n) & 31)
+            return (rot << 32) | (rot & _m_right(n))
+        if mnem == "srlq":
+            rot = _rotl32(rs, (32 - n) & 31)
+            if b26 == 0:
+                m = _m_right(n)
+                ra = (rot & m) | (mq0 & (~m & MASK32))
+            else:
+                m = 0 if n == 0 else (~((1 << (32 - n)) - 1) & MASK32)
+                ra = mq0 & (~m & MASK32)
+            return (mq0 << 32) | ra
+        if mnem in ("srliq", "sreq"):
+            rot = _rotl32(rs, (32 - n) & 31)
+            m = _m_right(n)
+            ra = (rot & m) | (mq0 & (~m & MASK32))
+            return (rot << 32) | ra
+        raise ValueError(mnem)
+
+    for mnem in ["slq", "sle", "sllq", "sleq", "srq", "sre", "srlq", "sreq"]:
+        tname = f"thk_601_{mnem}"
+        ins = f"{mnem} r6, r4, r5"
+        sb.add_thunk(tname, [
+            "\tlwz\tr4, 4(r3)", "\tlwz\tr5, 12(r3)", "\tlwz\tr8, 20(r3)",
+            "\tmtspr\tmq, r8",
+            f"\t{ins}",
+            "\tmfspr\tr7, mq",
+            "\tstw\tr7, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+        ])
+        sh_list = [4, 36] if mnem in ("slq", "sllq", "srq", "srlq") else [4]
+        for idx, shv in enumerate(sh_list):
+            rs, mq0 = 0x12345678, 0xabcdef01
+            p601_cases.append(_case(tname, f"int.ppc601.mq_shift.{mnem}.{idx}", "ppc.inst.ppc601_shift_str",
+                                    _encode_one(ins), in0=rs, in1=shv, in2=mq0,
+                                    exp0=_model_mq_shift(mnem, rs, mq0, shv)))
+
+    for mnem in ["sliq", "slliq", "sriq", "srliq"]:
+        tname = f"thk_601_{mnem}"
+        ins = f"{mnem} r6, r4, 8"
+        sb.add_thunk(tname, [
+            "\tlwz\tr4, 4(r3)", "\tlwz\tr8, 20(r3)",
+            "\tmtspr\tmq, r8",
+            f"\t{ins}",
+            "\tmfspr\tr7, mq",
+            "\tstw\tr7, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+        ])
+        rs, mq0 = 0x12345678, 0xabcdef01
+        p601_cases.append(_case(tname, f"int.ppc601.mq_shift.{mnem}.0", "ppc.inst.ppc601_shift_str",
+                                _encode_one(ins), in0=rs, in2=mq0,
+                                exp0=_model_mq_shift(mnem, rs, mq0, 8)))
+
+    # Arithmetic MQ shifts with XER[CA]: sraq, srea, sraiq -> returns (rA_out ^ MQ_out) in lo, CA in hi
+    def _model_sra_mq(mnem: str, rs: int, sh_val: int) -> int:
+        n = sh_val & 31
+        b26 = (sh_val >> 5) & 1
+        rot = _rotl32(rs, (32 - n) & 31)
+        m = 0 if (mnem == "sraq" and b26) else _m_right(n)
+        sign = MASK32 if (rs & 0x80000000) else 0
+        ra = (rot & m) | (sign & (~m & MASK32))
+        ca = 1 if ((rs & 0x80000000) and ((rot & (~m & MASK32)) != 0)) else 0
+        return (ca << 32) | (ra ^ rot)
+
+    for mnem in ["sraq", "srea"]:
+        tname = f"thk_601_{mnem}"
+        ins = f"{mnem} r6, r4, r5"
+        sb.add_thunk(tname, [
+            "\tli\tr0, 0", "\tmtxer\tr0",
+            "\tlwz\tr4, 4(r3)", "\tlwz\tr5, 12(r3)",
+            f"\t{ins}",
+            "\tmfspr\tr7, mq", "\txor\tr6, r6, r7",
+            "\tmfxer\tr8", "\trlwinm\tr8, r8, 3, 31, 31",
+            "\tli\tr0, 0", "\tmtxer\tr0",
+            "\tstw\tr8, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+        ])
+        cases_sra = [(0x80000010, 4), (0x80000011, 4), (0x80000010, 36)] if mnem == "sraq" else [(0x80000010, 4), (0x80000011, 4)]
+        for idx, (rs, shv) in enumerate(cases_sra):
+            p601_cases.append(_case(tname, f"int.ppc601.mq_shift.{mnem}.{idx}", "ppc.inst.ppc601_shift_str",
+                                    _encode_one(ins), in0=rs, in1=shv, exp0=_model_sra_mq(mnem, rs, shv)))
+
+    sb.add_thunk("thk_601_sraiq", [
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tlwz\tr4, 4(r3)",
+        "\tsraiq\tr6, r4, 4",
+        "\tmfspr\tr7, mq", "\txor\tr6, r6, r7",
+        "\tmfxer\tr8", "\trlwinm\tr8, r8, 3, 31, 31",
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tstw\tr8, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
+    for idx, rs in enumerate([0x80000010, 0x80000011, 0x70000011]):
+        p601_cases.append(_case("thk_601_sraiq", f"int.ppc601.mq_shift.sraiq.{idx}", "ppc.inst.ppc601_shift_str",
+                                _encode_one("sraiq r6, r4, 4"), in0=rs, exp0=_model_sra_mq("sraiq", rs, 4)))
+
+    # PPC601 lscbx. (Load String and Compare Byte Indexed, MPC601UM p. 10-107)
+    sb.add_thunk("thk_601_lscbx", [
+        "\tlwz\tr10, 44(r3)",
+        "\tld32\tr4, 0x41424344", "\tstw\tr4, 384(r10)",  # "ABCD"
+        "\tld32\tr4, 0x0058595a", "\tstw\tr4, 388(r10)",  # "\0XYZ"
+        "\tli\tr9, 384",
+        # Match case: search 8 bytes for 0x00 (XER[16:23]=0x00, XER[25:31]=8) -> loads 5 bytes, CR0[EQ]=1
+        "\tli\tr0, 8", "\tmtxer\tr0",
+        "\tlscbx.\tr5, r10, r9",
+        "\tmfcr\tr8", "\trlwinm\tr8, r8, 4, 28, 31",      # r8 = 2 (EQ=1) -- MUST read before andi.!
+        "\tmfxer\tr7", "\tandi.\tr7, r7, 0x7f",           # r7 = 5
+        # No-match case: search 4 bytes for 0xff (XER[16:23]=0xff, XER[25:31]=4) -> loads 4 bytes, CR0[EQ]=0
+        "\tld32\tr0, 0x0000ff04", "\tmtxer\tr0",
+        "\tlscbx.\tr11, r10, r9",
+        "\tmfcr\tr4", "\trlwinm\tr4, r4, 4, 28, 31",      # r4 = 0 (EQ=0)
+        "\tmfxer\tr12", "\tandi.\tr12, r12, 0x7f",        # r12 = 4
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        # Pack hi = (r7<<12)|(r8<<8)|(r12<<4)|r4 = 0x5240, lo = r5 (0x41424344)
+        "\trlwinm\tr7, r7, 12, 16, 19",
+        "\trlwimi\tr7, r8, 8, 20, 23",
+        "\trlwimi\tr7, r12, 4, 24, 27",
+        "\tor\tr7, r7, r4",
+        "\tstw\tr7, 24(r3)", "\tstw\tr5, 28(r3)", "\tblr",
+    ])
+    p601_cases.append(_case("thk_601_lscbx", "int.ppc601.lscbx.0", "ppc.inst.ppc601_shift_str",
+                            _encode_one("lscbx. r5, r10, r9"), exp0=(0x5240 << 32) | 0x41424344))
+
+    # PPC601 clcs (Cache Line Compute Size: rA=12..15 all return 64 on 601, MPC601UM Table 3-44)
+    sb.add_thunk("thk_601_clcs", [
+        "\tclcs\tr4, r12", "\tclcs\tr5, r13", "\tclcs\tr6, r14", "\tclcs\tr7, r15",
+        "\tadd\tr4, r4, r5", "\tadd\tr4, r4, r6", "\tadd\tr4, r4, r7",
+        "\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr4, 28(r3)", "\tblr",
+    ])
+    p601_cases.append(_case("thk_601_clcs", "int.ppc601.clcs.0", "ppc.inst.ppc601_power",
+                            _encode_one("clcs r4, r12"), exp0=256))
+
+    # PPC601 user SPRs: RTCU (4), RTCL (5, < 10^9 ns), DEC_U (6)
+    sb.add_thunk("thk_601_rtc_dec", [
+        "\tmfspr\tr4, rtcu",
+        "\tmfspr\tr5, rtcl",
+        "\tmfspr\tr6, dec_u",
+        "\tld32\tr7, 1000000000",
+        "\tcmplw\tr5, r7",                      # RTCL must be < 10^9 ns!
+        "\tli\tr8, 0", "\tbge\t1f", "\tli\tr8, 1",
+        "1:\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr8, 28(r3)", "\tblr",
+    ])
+    p601_cases.append(_case("thk_601_rtc_dec", "int.ppc601.rtc_dec.0", "ppc.inst.ppc601_power",
+                            _encode_one("mfspr r5, rtcl"), exp0=1))
 
     sb.add_thunk("thk_601_mq", [
         "\tlwz\tr4, 4(r3)", "\tmtspr\tmq, r4", "\tmfspr\tr6, mq",
@@ -1383,6 +1725,23 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
     p601_cases.append(_case("thk_601_mq", "int.ppc601.mq.0", "ppc.inst.ppc601_power",
                             _encode_one("mfspr r6, mq"), in0=0x13572468, exp0=0x13572468))
     sb.add_group("int.ppc601", CAP_PPC_BASE | CAP_PPC_601, 0, 0, p601_cases)
+
+    # 9b. Time Base (mftb / mftbu, PEM Table 4-28..4-29 — non-601 CPUs)
+    sb.add_thunk("thk_mftb", [
+        "\tmftbu\tr4", "\tmftb\tr5",
+        "\tli\tr8, 16", "\tmtctr\tr8",
+        "1:\tnop", "\tbdnz\t1b",
+        "\tmftbu\tr6", "\tmftb\tr7",
+        "\tcmplw\tr6, r4", "\tbgt\t2f", "\tblt\t3f",
+        "\tcmplw\tr7, r5", "\tblt\t3f",
+        "2:\tli\tr9, 1", "\tb\t4f",
+        "3:\tli\tr9, 0",
+        "4:\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr9, 28(r3)", "\tblr",
+    ])
+    sb.add_group("sys.timebase", CAP_PPC_BASE | CAP_PPC_TB, 0, 0, [
+        _case("thk_mftb", "sys.timebase.mftb.0", "ppc.inst.timebase",
+              _encode_one("mftb r5"), exp0=1),
+    ])
 
     # 10. Trap tests (require CAP_PPC_TRAPS | CAP_PPC_PRIV; standalone privileged runtime)
     sb.add_thunk("thk_trap_sc", ["\tsc", "\tblr"])
@@ -1401,6 +1760,18 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
         "\tfadd\tf1, f1, f1",                          # MSR.FP=0 -> vector 0x0800 (OG_TRAP_FEN)
         "\tblr",
     ])
+    # Privileged instruction trap from user mode (MSR.PR=1 -> mfmsr traps to 0x0700!)
+    sb.add_thunk("thk_trap_priv", [
+        "\tbl\t1f",
+        "1:\tmflr\tr4", "\taddi\tr4, r4, 2f - 1b",
+        "\tmtspr\tsrr0, r4",
+        "\tli\tr5, 0x6000",                            # MSR.PR=1 (0x4000) | MSR.FP=1 (0x2000)
+        "\tmtspr\tsrr1, r5",
+        "\trfi",
+        "2:\tmfmsr\tr6",                               # privileged in user mode -> 0x0700!
+        "\tsc",                                        # safety fallback to restore MSR.PR=0 if emu ignores PR=1
+        "\tblr",
+    ])
     sb.add_group("trap.prog", CAP_PPC_BASE | CAP_PPC_TRAPS | CAP_PPC_PRIV, 0, 0, [
         _case("thk_trap_tw",          "trap.prog.tw.0",          "ppc.behav.traps", _encode_one("tw 31, r0, r0"),  exp0=0x0700, exp_trap=OG_TRAP_ILLEGAL),
         _case("thk_trap_twi",         "trap.prog.twi.0",         "ppc.behav.traps", _encode_one("twi 4, r4, 42"),  in0=42, exp0=0x0700, exp_trap=OG_TRAP_ILLEGAL),
@@ -1408,6 +1779,88 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
         _case("thk_trap_tw_llt",      "trap.prog.tw_cond.llt",   "ppc.behav.traps", _encode_one("tw 2, r4, r5"),   in0=1, in1=0xffffffff, exp0=0x0700, exp_trap=OG_TRAP_ILLEGAL),
         _case("thk_trap_illegal",     "trap.prog.illegal.0",     "ppc.behav.traps", 0x00000000,                    exp0=0x0700, exp_trap=OG_TRAP_ILLEGAL),
         _case("thk_trap_fpu_unavail", "trap.prog.fpu_unavail.0", "ppc.behav.traps", _encode_one("fadd f1, f1, f1"), exp0=0x0800, exp_trap=OG_TRAP_FEN),
+        _case("thk_trap_priv",        "trap.prog.priv.0",        "ppc.behav.traps", _encode_one("mfmsr r6"),        exp0=0x0700, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+
+    # Program exception SRR1[11:14] cause bits (PEM §6.4.7 Table 6-14):
+    #   bit 11 (0x00100000) = IEEE FP enabled (nibble 8)
+    #   bit 12 (0x00080000) = Illegal         (nibble 4)
+    #   bit 13 (0x00040000) = Privileged      (nibble 2)
+    #   bit 14 (0x00020000) = Trap            (nibble 1)
+    # Uses rt_trap_try's sprg0 control block to catch all 4 internally and pack their nibbles -> 0x1428!
+    sb.add_thunk("thk_trap_srr1", [
+        "\tmflr\tr0", "\tstwu\tr1, -48(r1)", "\tstw\tr0, 44(r1)",
+        "\tstw\tr14, 16(r1)", "\tstw\tr15, 20(r1)", "\tstw\tr16, 24(r1)",
+        "\tstw\tr17, 28(r1)", "\tstw\tr18, 32(r1)",
+        "\tmr\tr14, r3",                               # save ctx
+        "\tmfspr\tr15, sprg0",                         # trap_ctrl
+        "\tlwz\tr16, 8(r15)",                          # save original recover_pc
+        "\tlwz\tr17, 4(r15)",                          # trap_info ptr
+        "\tli\tr18, 0",                                # accumulator
+        # 1) Trap (expect bit 14 -> nibble 1)
+        "\tbl\t1f",
+        "1:\tmflr\tr4", "\taddi\tr4, r4, 2f - 1b", "\tstw\tr4, 8(r15)",
+        "\tli\tr4, 1", "\tstw\tr4, 0(r15)",
+        "\ttw\t31, r0, r0",
+        "2:\tlwz\tr5, 44(r17)", "\trlwinm\tr5, r5, 15, 28, 31",
+        "\trlwinm\tr18, r5, 12, 16, 19",
+        # 2) Illegal (expect bit 12 -> nibble 4)
+        "\tbl\t3f",
+        "3:\tmflr\tr4", "\taddi\tr4, r4, 4f - 3b", "\tstw\tr4, 8(r15)",
+        "\tli\tr4, 1", "\tstw\tr4, 0(r15)",
+        "\t.long\t0x00000000",
+        "4:\tlwz\tr5, 44(r17)", "\trlwinm\tr5, r5, 15, 28, 31",
+        "\trlwimi\tr18, r5, 8, 20, 23",
+        # 3) Privileged in MSR.PR=1 (expect bit 13 -> nibble 2)
+        "\tbl\t5f",
+        "5:\tmflr\tr4", "\taddi\tr4, r4, 6f - 5b", "\tstw\tr4, 8(r15)",
+        "\tli\tr4, 1", "\tstw\tr4, 0(r15)",
+        "\tbl\t50f",
+        "50:\tmflr\tr4", "\taddi\tr4, r4, 51f - 50b", "\tmtspr\tsrr0, r4",
+        "\tli\tr5, 0x6000", "\tmtspr\tsrr1, r5", "\trfi",
+        "51:\tmfmsr\tr6",
+        "\tsc",                                        # safety fallback to restore MSR.PR=0 if emu ignores PR=1
+        "6:\tlwz\tr5, 44(r17)", "\trlwinm\tr5, r5, 15, 28, 31",
+        "\trlwimi\tr18, r5, 4, 24, 27",
+        # 4) IEEE FP enabled (MSR.FE0=0x0800, FPSCR.ZE=0x00000010, 1.0/0.0 -> bit 11 -> nibble 8)
+        "\tlwz\tr10, 44(r14)",
+        "\tli\tr0, 0", "\tstw\tr0, 0(r10)", "\tstw\tr0, 4(r10)",
+        "\tlfd\tf0, 0(r10)",                           # 0.0
+        "\tld32\tr4, 0x3ff00000", "\tstw\tr4, 8(r10)", "\tstw\tr0, 12(r10)",
+        "\tlfd\tf1, 8(r10)",                           # 1.0
+        "\tli\tr4, 0x0010", "\tstw\tr0, 16(r10)", "\tstw\tr4, 20(r10)",
+        "\tlfd\tf2, 16(r10)", "\tmtfsf\t0xff, f2",     # FPSCR = ZE (bit 27 = 0x10)
+        "\tbl\t7f",
+        "7:\tmflr\tr4", "\taddi\tr4, r4, 8f - 7b", "\tstw\tr4, 8(r15)",
+        "\tli\tr4, 1", "\tstw\tr4, 0(r15)",
+        "\tmfmsr\tr4", "\tori\tr4, r4, 0x0800", "\tmtmsr\tr4", "\tisync",
+        "\tfdiv\tf3, f1, f0",                          # 1.0 / 0.0 with ZE=1, FE0=1 -> 0x0700!
+        "8:\tmtfsf\t0xff, f0",                         # clear FPSCR
+        "\tlwz\tr5, 44(r17)", "\trlwinm\tr5, r5, 15, 28, 31",
+        "\tor\tr18, r18, r5",
+        # Restore trap_ctrl & clear trap_info.occurred so harness treats as normal return
+        "\tstw\tr16, 8(r15)",
+        "\tli\tr0, 0", "\tstw\tr0, 4(r17)",
+        "\tstw\tr0, 24(r14)", "\tstw\tr18, 28(r14)",
+        "\tlwz\tr14, 16(r1)", "\tlwz\tr15, 20(r1)", "\tlwz\tr16, 24(r1)",
+        "\tlwz\tr17, 28(r1)", "\tlwz\tr18, 32(r1)",
+        "\tlwz\tr0, 44(r1)", "\tmtlr\tr0", "\taddi\tr1, r1, 48", "\tblr",
+    ])
+    # Single-step Trace exception (MSR.SE=0x0400): 0x0d00 on 603/604/750/7400 vs 0x2000 on 601!
+    sb.add_thunk("thk_trap_trace_se", [
+        "\tmfmsr\tr4", "\tori\tr4, r4, 0x0400", "\tmtmsr\tr4", "\tisync",
+        "\tnop", "\tnop", "\tblr",
+    ])
+    sb.add_group("trap.prog_srr1", CAP_PPC_BASE | CAP_PPC_TRAPS | CAP_PPC_PRIV, 0, 0, [
+        _case("thk_trap_srr1", "trap.prog.srr1.0", "ppc.behav.traps", _encode_one("tw 31, r0, r0"), exp0=0x1428),
+    ])
+    sb.add_group("trap.trace_pem", CAP_PPC_BASE | CAP_PPC_TRAPS | CAP_PPC_PRIV, CAP_PPC_601, 0, [
+        _case("thk_trap_trace_se", "trap.trace.se.pem", "ppc.behav.traps", _encode_one("mtmsr r4"),
+              exp0=0x0d00, exp_trap=OG_TRAP_OTHER),
+    ])
+    sb.add_group("trap.trace_601", CAP_PPC_BASE | CAP_PPC_TRAPS | CAP_PPC_PRIV | CAP_PPC_601, 0, 0, [
+        _case("thk_trap_trace_se", "trap.trace.se.601", "ppc.behav.traps", _encode_one("mtmsr r4"),
+              exp0=0x2000, exp_trap=OG_TRAP_OTHER),
     ])
 
     # 11. Trailing standard-PEM groups (placed last because gxemul currently drops to debugger on them)
@@ -1463,6 +1916,69 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
         ovf_cases.append(_case("thk_mullwo", f"int.muldiv.mullwo.{idx}", "ppc.inst.muldiv",
                                _encode_one("mullwo r6, r4, r5"), in0=a, in1=b,
                                exp0=(ov << 32) | ((sext(a, 32) * sext(b, 32)) & MASK32)))
+
+    # divwo / divwuo overflow & divide-by-0 -> XER[SO,OV] = 3 (PEM Ch.8)
+    sb.add_thunk("thk_divwo", [
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tld32\tr4, 0x80000000", "\tli\tr5, -1", "\tdivwo\tr6, r4, r5",
+        "\tmfxer\tr7", "\trlwinm\tr7, r7, 2, 30, 31",   # 3
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tli\tr4, 10", "\tli\tr5, 0", "\tdivwo\tr6, r4, r5",
+        "\tmfxer\tr8", "\trlwinm\tr8, r8, 2, 30, 31",   # 3
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tdivwuo\tr6, r4, r5",
+        "\tmfxer\tr9", "\trlwinm\tr9, r9, 2, 30, 31",   # 3
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tli\tr5, 2", "\tdivwo\tr6, r4, r5",
+        "\tmfxer\tr10", "\trlwinm\tr10, r10, 2, 30, 31", # 0
+        "\trlwinm\tr7, r7, 12, 16, 19",
+        "\trlwimi\tr7, r8, 8, 20, 23",
+        "\trlwimi\tr7, r9, 4, 24, 27",
+        "\tor\tr7, r7, r10",                            # 0x3330
+        "\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr7, 28(r3)", "\tblr",
+    ])
+    ovf_cases.append(_case("thk_divwo", "int.muldiv.divwo.0", "ppc.inst.muldiv",
+                           _encode_one("divwo r6, r4, r5"), exp0=0x3330))
+
+    # Carry + OE=1 ops: addco, addeo, subfco, subfeo, addzeo, addmeo, subfzeo, subfmeo
+    sb.add_thunk("thk_carry_ovf", [
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tld32\tr4, 0x7fffffff", "\tli\tr5, 1",
+        "\taddco\tr6, r4, r5",                          # signed ovf (SO=1,OV=1,CA=0 -> 6)
+        "\tmfxer\tr7", "\trlwinm\tr7, r7, 3, 29, 31",   # 6
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tsubfco\tr6, r5, r4",                         # 0x7fffffff - 1: no ovf, CA=1 -> 1
+        "\tmfxer\tr8", "\trlwinm\tr8, r8, 3, 29, 31",   # 1
+        "\taddeo\tr6, r4, r0",                          # 0x7fffffff + 0 + CA(1) -> ovf! SO=1,OV=1,CA=0 -> 6
+        "\tmfxer\tr9", "\trlwinm\tr9, r9, 3, 29, 31",   # 6
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tld32\tr4, 0x80000000", "\tsubfeo\tr6, r0, r4", # ~0 + 0x80000000 + 0 = 0x7fffffff (ovf! SO=1,OV=1,CA=1 -> 7)
+        "\tmfxer\tr10", "\trlwinm\tr10, r10, 3, 29, 31",  # 7
+        # Unary carry+ovf: addzeo, addmeo, subfzeo, subfmeo (just verify CA/OV behavior)
+        "\tld32\tr0, 0x20000000", "\tmtxer\tr0",        # CA=1
+        "\tld32\tr4, 0x7fffffff", "\taddzeo\tr6, r4",   # 0x7fffffff + 1 -> ovf!
+        "\tmfxer\tr11", "\trlwinm\tr11, r11, 2, 31, 31", # OV=1
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tld32\tr4, 0x80000000", "\taddmeo\tr6, r4",   # 0x80000000 - 1 -> ovf!
+        "\tmfxer\tr12", "\trlwinm\tr12, r12, 2, 31, 31", # OV=1
+        "\tadd\tr11, r11, r12",
+        "\tld32\tr0, 0x20000000", "\tmtxer\tr0",
+        "\tld32\tr4, 0x80000000", "\tsubfzeo\tr6, r4",  # -0x80000000 -> ovf!
+        "\tmfxer\tr12", "\trlwinm\tr12, r12, 2, 31, 31",
+        "\tadd\tr11, r11, r12",
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tsubfmeo\tr6, r4",                            # ~0x80000000 - 1 = 0x7ffffffe (no ovf)
+        "\tmfxer\tr12", "\trlwinm\tr12, r12, 2, 31, 31",
+        "\tadd\tr11, r11, r12",                         # r11 = 3
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\trlwinm\tr7, r7, 12, 16, 19",
+        "\trlwimi\tr7, r8, 8, 20, 23",
+        "\trlwimi\tr7, r9, 4, 24, 27",
+        "\tor\tr7, r7, r10",                            # 0x6167
+        "\tstw\tr11, 24(r3)", "\tstw\tr7, 28(r3)", "\tblr",
+    ])
+    ovf_cases.append(_case("thk_carry_ovf", "int.alu.carry_ovf.0", "ppc.inst.carry_ext",
+                           _encode_one("addco r6, r4, r5"), exp0=(3 << 32) | 0x6167))
     sb.add_group("int.ovf", CAP_PPC_BASE, 0, 0, ovf_cases)
 
     # 11b. Extended CR / string ops (crnand, mcrxr, lswx/stswx)
@@ -1500,6 +2016,20 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
     ])
     crext_cases.append(_case("thk_lswx_stswx", "mem.loadstore.lswx_stswx.0", "ppc.inst.loadstore_multi_str",
                              _encode_one("lswx r7, r10, r9"), exp0=0xaabbccddeeFF0000))
+
+    # lswx / stswx with XER[25:31] == 0 -> 0 bytes transferred (buffer MUST remain untouched!)
+    sb.add_thunk("thk_lswx_zero", [
+        "\tlwz\tr10, 44(r3)", "\tli\tr9, 152",
+        "\tld32\tr4, 0x13572468", "\tstw\tr4, 152(r10)",
+        "\tli\tr0, 0", "\tmtxer\tr0",                   # XER[25:31] = 0
+        "\tld32\tr5, 0xdeadbeef",
+        "\tstswx\tr5, r10, r9",                         # MUST NOT overwrite mem[152]!
+        "\tlswx\tr7, r10, r9",                          # 0 bytes loaded
+        "\tlwz\tr6, 152(r10)",                          # MUST still be 0x13572468!
+        "\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
+    crext_cases.append(_case("thk_lswx_zero", "mem.loadstore.lswx_zero.0", "ppc.inst.loadstore_multi_str",
+                             _encode_one("stswx r5, r10, r9"), exp0=0x13572468))
     sb.add_group("int.cr_strx", CAP_PPC_BASE, 0, 0, crext_cases)
 
     # 11c. Extended FP & FPSCR ops (fnmadd/fnmsub, fmadds..fnmsubs, fnabs, mtfsfi/mtfsb0/mtfsb1/mcrfs, fctiw)
@@ -1588,7 +2118,192 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
     fpext_cases.append(_case("thk_fp_rc1", "fp.ieee.rc1.0", "ppc.inst.fpscr",
                              _encode_one("fdiv. f3, f1, f2"), in0=f64_bits(1.0), in1=f64_bits(3.0),
                              exp0=0x0000000000000008))
+
+    # FPSCR sticky exception flags (PEM Table 2-4):
+    # Test ZX(1/0), OX(1e308*1e308), UX(1e-308*1e-308), XX(1/3), VXISI(Inf-Inf),
+    # VXIDI(Inf/Inf), VXZDZ(0/0), VXIMZ(Inf*0), VXSNAN(SNaN+1), VXCVI(fctiwz(3e9))
+    sb.add_thunk("thk_fp_fpscr_flags", [
+        "\tlwz\tr10, 44(r3)",
+        "\tli\tr0, 0", "\tstw\tr0, 0(r10)", "\tstw\tr0, 4(r10)",
+        "\tlfd\tf0, 0(r10)", "\tmtfsf\t0xff, f0",       # clear FPSCR
+        "\tlfd\tf1, 0(r3)", "\tlfd\tf2, 8(r3)", "\tlwz\tr8, 20(r3)",
+        "\tcmpwi\tr8, 0", "\tbne\t1f", "\tfdiv\tf3, f1, f2", "\tb\t9f",
+        "1:\tcmpwi\tr8, 1", "\tbne\t2f", "\tfmul\tf3, f1, f2", "\tb\t9f",
+        "2:\tcmpwi\tr8, 2", "\tbne\t3f", "\tfsub\tf3, f1, f2", "\tb\t9f",
+        "3:\tcmpwi\tr8, 3", "\tbne\t4f", "\tfadd\tf3, f1, f2", "\tb\t9f",
+        "4:\tfctiwz\tf3, f1",
+        "9:\tmffs\tf5", "\tstfd\tf5, 8(r10)", "\tlwz\tr6, 12(r10)",
+        "\tmtfsf\t0xff, f0",                           # restore FPSCR=0
+        "\tld32\tr7, 0xfff80100",                      # mask FX,VX,OX,UX,ZX,XX,VXSNAN..VXVC,VXCVI (exclude FR/FI/FPRF)
+        "\tand\tr6, r6, r7",
+        "\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
+    # Bit masks (PPC big-endian bit numbering):
+    # FX=0x80000000, VX=0x20000000, OX=0x10000000, UX=0x08000000, ZX=0x04000000, XX=0x02000000
+    # VXSNAN=0x01000000, VXISI=0x00800000, VXIDI=0x00400000, VXZDZ=0x00200000, VXIMZ=0x00100000, VXCVI=0x00000100
+    for tag, op_sel, a, b, exp_flags in [
+        ("zx",     0, f64_bits(1.0),         0x0000000000000000, 0x84000000),  # FX|ZX
+        ("xx",     0, f64_bits(1.0),         f64_bits(3.0),      0x82000000),  # FX|XX
+        ("ox",     1, f64_bits(1e308),       f64_bits(1e308),    0x92000000),  # FX|OX|XX
+        ("ux",     1, f64_bits(1e-308),      f64_bits(1e-308),   0x8a000000),  # FX|UX|XX
+        ("vxisi",  2, 0x7ff0000000000000,    0x7ff0000000000000, 0xa0800000),  # FX|VX|VXISI
+        ("vxidi",  0, 0x7ff0000000000000,    0x7ff0000000000000, 0xa0400000),  # FX|VX|VXIDI
+        ("vxzdz",  0, 0x0000000000000000,    0x0000000000000000, 0xa0200000),  # FX|VX|VXZDZ
+        ("vximz",  1, 0x7ff0000000000000,    0x0000000000000000, 0xa0100000),  # FX|VX|VXIMZ
+        ("vxsnan", 3, 0x7ff0000000000001,    f64_bits(1.0),      0xa1000000),  # FX|VX|VXSNAN
+        ("vxcvi",  4, f64_bits(3e9),         0,                  0xa0000100),  # FX|VX|VXCVI
+    ]:
+        fpext_cases.append(_case("thk_fp_fpscr_flags", f"fp.ieee.fpscr_flags.{tag}", "ppc.inst.fpscr",
+                                 _encode_one("mffs f5"), in0=a, in1=b, in2=op_sel, exp0=exp_flags))
+
+    # FPSCR[FPRF] 5-bit result class (bits 15..19, PEM Table 2-5):
+    # +Normal=0x04, -Normal=0x08, +0=0x02, -0=0x12, +Inf=0x05, -Inf=0x09, QNaN=0x11
+    sb.add_thunk("thk_fp_fprf", [
+        "\tlwz\tr10, 44(r3)",
+        "\tli\tr0, 0", "\tstw\tr0, 0(r10)", "\tstw\tr0, 4(r10)",
+        "\tlfd\tf0, 0(r10)", "\tmtfsf\t0xff, f0",
+        "\tlfd\tf1, 0(r3)", "\tlfd\tf2, 8(r3)",
+        "\tfadd\tf3, f1, f2",
+        "\tmffs\tf5", "\tstfd\tf5, 8(r10)", "\tlwz\tr6, 12(r10)",
+        "\tmtfsf\t0xff, f0",
+        "\trlwinm\tr6, r6, 20, 27, 31",                # extract FPSCR bits 15..19 (FPRF)
+        "\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
+    for tag, a, b, exp_fprf in [
+        ("pnorm", f64_bits(1.5),        f64_bits(0.5),        0x04),
+        ("nnorm", f64_bits(-1.5),       f64_bits(-0.5),       0x08),
+        ("pzero", 0x0000000000000000,   0x8000000000000000,   0x02),
+        ("nzero", 0x8000000000000000,   0x8000000000000000,   0x12),
+        ("pinf",  0x7ff0000000000000,   f64_bits(1.0),        0x05),
+        ("ninf",  0xfff0000000000000,   f64_bits(-1.0),       0x09),
+        ("qnan",  0x7ff8000000000000,   f64_bits(1.0),        0x11),
+    ]:
+        fpext_cases.append(_case("thk_fp_fprf", f"fp.ieee.fpscr_fprf.{tag}", "ppc.inst.fpscr",
+                                 _encode_one("fadd f3, f1, f2"), in0=a, in1=b, exp0=exp_fprf))
+
+    # Read-only derived FEX/VX (PEM Table 2-4) & mcrfs clearing copied exception bits (PEM Ch.8 mcrfs)
+    sb.add_thunk("thk_fp_ro_mcrfs", [
+        "\tlwz\tr10, 44(r3)",
+        "\tli\tr0, 0", "\tstw\tr0, 0(r10)", "\tstw\tr0, 4(r10)",
+        "\tlfd\tf0, 0(r10)", "\tmtfsf\t0xff, f0",       # FPSCR = 0
+        # 1) Try to directly set read-only FEX (bit 1) & VX (bit 2) via mtfsb1 -> MUST remain 0!
+        "\tmtfsb1\t1", "\tmtfsb1\t2",
+        "\tmffs\tf2", "\tstfd\tf2, 8(r10)", "\tlwz\tr4, 12(r10)",
+        "\trlwinm\tr4, r4, 4, 28, 31",                 # field 0 MUST be 0!
+        # 2) Set FX|OX (field 0 = 0x9) and ZX|XX (field 1 = 0x6), then mcrfs cr4,cr0 and mcrfs cr5,cr1
+        "\tmtfsfi\tcr0, 0x9",                          # FX=1, OX=1
+        "\tmtfsfi\tcr1, 0x6",                          # ZX=1, XX=1
+        "\tmcrfs\tcr4, cr0",                           # CR4 = 0x9, clears FX & OX in FPSCR!
+        "\tmcrfs\tcr5, cr1",                           # CR5 = 0x6, clears ZX & XX in FPSCR!
+        "\tmfcr\tr5", "\trlwinm\tr5, r5, 24, 24, 31",  # (CR4<<4)|CR5 = 0x96
+        "\tmffs\tf2", "\tstfd\tf2, 8(r10)", "\tlwz\tr6, 12(r10)",
+        "\trlwinm\tr6, r6, 8, 24, 31",                 # FPSCR fields 0..1 MUST now be 0x00!
+        "\tmtfsf\t0xff, f0",
+        # Pack: (r4 << 16) | (r5 << 8) | r6 -> MUST be 0x00009600!
+        "\trlwinm\tr4, r4, 16, 12, 15",
+        "\trlwimi\tr4, r5, 8, 16, 23",
+        "\tor\tr4, r4, r6",
+        "\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr4, 28(r3)", "\tblr",
+    ])
+    fpext_cases.append(_case("thk_fp_ro_mcrfs", "fp.ieee.fpscr_ro_mcrfs.0", "ppc.inst.fpscr",
+                             _encode_one("mcrfs cr4, cr0"), exp0=0x00009600))
+
+    # FP update & indexed-update load/store: lfsu, lfsux, lfdu, lfdux, stfsu, stfsux, stfdu, stfdux
+    # (in fp.fpscr_ext because gxemul does not yet implement stfsu/lfsu/stfdu/lfdu)
+    sb.add_thunk("thk_fp_mem_upd_idx", [
+        "\tlwz\tr10, 44(r3)", "\tmr\tr11, r10",
+        "\tlfd\tf1, 0(r3)",                     # 1.5
+        "\tlfd\tf2, 8(r3)",                     # -2.25
+        "\tstfsu\tf1, 320(r11)",                # r11=+320
+        "\tli\tr8, 4", "\tstfsux\tf2, r11, r8", # r11=+324
+        "\tstfdu\tf1, 4(r11)",                  # r11=+328
+        "\tli\tr8, 8", "\tstfdux\tf2, r11, r8", # r11=+336
+        "\tmr\tr11, r10",
+        "\tlfsu\tf3, 320(r11)",                 # 1.5, r11=+320
+        "\tli\tr8, 4", "\tlfsux\tf4, r11, r8",  # -2.25, r11=+324
+        "\tlfdu\tf5, 4(r11)",                   # 1.5, r11=+328
+        "\tli\tr8, 8", "\tlfdux\tf6, r11, r8",  # -2.25, r11=+336
+        "\tfadd\tf3, f3, f4",                   # -0.75
+        "\tfadd\tf5, f5, f6",                   # -0.75
+        "\tfadd\tf3, f3, f5",                   # -1.5
+        "\tstfd\tf3, 24(r3)", "\tblr",
+    ])
+    fpext_cases.append(_case("thk_fp_mem_upd_idx", "fp.ieee.mem_upd_idx.0", "ppc.inst.fp_arith",
+                             _encode_one("lfdux f6, r11, r8"),
+                             in0=f64_bits(1.5), in1=f64_bits(-2.25), exp0=f64_bits(-1.5)))
     sb.add_group("fp.fpscr_ext", CAP_PPC_BASE | CAP_PPC_FPU, 0, 0, fpext_cases)
+
+    # 11d. Optional 32-bit Graphics group (PEM §4.1.3.2.3 & MPC604 §1.3.3: fsel, stfiwx, fres, frsqrte — absent on 601!)
+    gfx_cases = []
+    sb.add_thunk("thk_opt_fsel", [
+        "\tlfd\tf1, 0(r3)", "\tlfd\tf2, 8(r3)", "\tlfd\tf3, 16(r3)",
+        "\tfsel\tf4, f1, f2, f3",                      # f1 >= 0.0 ? f2 : f3 (-0.0>=0 is TRUE, NaN is FALSE!)
+        "\tstfd\tf4, 24(r3)", "\tblr",
+    ])
+    for tag, cond_bits, exp_bits in [
+        ("pos",  f64_bits(1.0),       f64_bits(11.0)),
+        ("p0",   0x0000000000000000,  f64_bits(11.0)),
+        ("n0",   0x8000000000000000,  f64_bits(11.0)), # -0.0 >= 0.0 -> selects frC!
+        ("neg",  f64_bits(-1.0),      f64_bits(22.0)),
+        ("ninf", 0xfff0000000000000,  f64_bits(22.0)),
+        ("qnan", 0x7ff8000000000000,  f64_bits(22.0)), # NaN -> selects frB!
+    ]:
+        gfx_cases.append(_case("thk_opt_fsel", f"fp.opt_gfx.fsel.{tag}", "ppc.inst.opt_graphics",
+                               _encode_one("fsel f4, f1, f2, f3"),
+                               in0=cond_bits, in1=f64_bits(11.0), in2=f64_bits(22.0), exp0=exp_bits))
+
+    sb.add_thunk("thk_opt_stfiwx", [
+        "\tlwz\tr10, 44(r3)", "\tli\tr8, 400",
+        "\tlfd\tf1, 0(r3)", "\tfctiwz\tf2, f1",
+        "\tstfiwx\tf2, r10, r8",
+        "\tlwz\tr6, 400(r10)",
+        "\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
+    gfx_cases.append(_case("thk_opt_stfiwx", "fp.opt_gfx.stfiwx.0", "ppc.inst.opt_graphics",
+                           _encode_one("stfiwx f2, r10, r8"), in0=f64_bits(-12345.75), exp0=(-12345) & MASK32))
+
+    # fres (1/x estimate within 1/256; exact on 0.0 -> +Inf, +Inf -> +0.0)
+    sb.add_thunk("thk_opt_fres", [
+        "\tlfd\tf1, 0(r3)", "\tfres\tf2, f1",
+        "\tlfd\tf3, 8(r3)", "\tlfd\tf4, 16(r3)",       # [lo, hi] bounds
+        "\tfcmpu\tf2, f3", "\tblt\t1f",
+        "\tfcmpu\tf2, f4", "\tbgt\t1f",
+        "\tli\tr6, 1", "\tb\t2f",
+        "1:\tli\tr6, 0",
+        "2:\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
+    gfx_cases.append(_case("thk_opt_fres", "fp.opt_gfx.fres.val", "ppc.inst.opt_graphics",
+                           _encode_one("fres f2, f1"), in0=f64_bits(4.0),
+                           in1=f64_bits(0.24), in2=f64_bits(0.26), exp0=1))
+    sb.add_thunk("thk_opt_fres_exact", [
+        "\tlfd\tf1, 0(r3)", "\tfres\tf2, f1", "\tstfd\tf2, 24(r3)", "\tblr",
+    ])
+    gfx_cases.append(_case("thk_opt_fres_exact", "fp.opt_gfx.fres.zero", "ppc.inst.opt_graphics",
+                           _encode_one("fres f2, f1"), in0=0x0000000000000000, exp0=0x7ff0000000000000))
+    gfx_cases.append(_case("thk_opt_fres_exact", "fp.opt_gfx.fres.inf", "ppc.inst.opt_graphics",
+                           _encode_one("fres f2, f1"), in0=0x7ff0000000000000, exp0=0x0000000000000000))
+
+    # frsqrte (1/sqrt(x) estimate within 1/32; exact on +0.0 -> +Inf, +Inf -> +0.0)
+    sb.add_thunk("thk_opt_frsqrte", [
+        "\tlfd\tf1, 0(r3)", "\tfrsqrte\tf2, f1",
+        "\tlfd\tf3, 8(r3)", "\tlfd\tf4, 16(r3)",
+        "\tfcmpu\tf2, f3", "\tblt\t1f",
+        "\tfcmpu\tf2, f4", "\tbgt\t1f",
+        "\tli\tr6, 1", "\tb\t2f",
+        "1:\tli\tr6, 0",
+        "2:\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
+    gfx_cases.append(_case("thk_opt_frsqrte", "fp.opt_gfx.frsqrte.val", "ppc.inst.opt_graphics",
+                           _encode_one("frsqrte f2, f1"), in0=f64_bits(4.0),
+                           in1=f64_bits(0.45), in2=f64_bits(0.55), exp0=1))
+    sb.add_thunk("thk_opt_frsqrte_exact", [
+        "\tlfd\tf1, 0(r3)", "\tfrsqrte\tf2, f1", "\tstfd\tf2, 24(r3)", "\tblr",
+    ])
+    gfx_cases.append(_case("thk_opt_frsqrte_exact", "fp.opt_gfx.frsqrte.zero", "ppc.inst.opt_graphics",
+                           _encode_one("frsqrte f2, f1"), in0=0x0000000000000000, exp0=0x7ff0000000000000))
+    gfx_cases.append(_case("thk_opt_frsqrte_exact", "fp.opt_gfx.frsqrte.inf", "ppc.inst.opt_graphics",
+                           _encode_one("frsqrte f2, f1"), in0=0x7ff0000000000000, exp0=0x0000000000000000))
+    sb.add_group("fp.opt_gfx", CAP_PPC_BASE | CAP_PPC_FPU | CAP_PPC_OPT_GFX, 0, 0, gfx_cases)
 
     cov = load_coverage("ppc")
     cov_counts = compute_counts(cov)

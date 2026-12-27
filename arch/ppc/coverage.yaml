@@ -1,7 +1,8 @@
 arch: ppc
 manuals:
-  pem: "PowerPC Microprocessor Family: The Programming Environments for 32-Bit Microprocessors"
-  mpc601: "MPC601 RISC Microprocessor User's Manual (POWER-bridge extensions)"
+  pem: "PowerPC Microprocessor Family: The Programming Environments for 32-Bit Microprocessors (MPCFPE_AD_R1)"
+  mpc601: "PowerPC 601 RISC Microprocessor User's Manual (MPC601UM / MPR601UM-01)"
+  mpc604: "PowerPC 604 RISC Microprocessor User's Manual (1994)"
 
 items:
   # --- CPU identification ---
@@ -14,12 +15,12 @@ items:
     tests: [cpu.detect]
     verified_hw: []
 
-  # --- Integer ALU, Carry, Overflow & Compare (PEM Tables 4-2, 4-3) ---
+  # --- Integer ALU, Carry, Overflow & Compare (PEM Tables 4-1, 4-2) ---
   ppc.inst.add_sub:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-2 (add, subf, addi, addis, neg, OE=1 addo/subfo/nego, Rc=1 CR0)"
+    spec: "pem Table 4-1 (add, subf, addi, addis, neg, OE=1 addo/subfo/nego, Rc=1 CR0)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.alu.add, int.alu.subf, int.alu.addi, int.alu.addis, int.alu.neg, int.alu.ovf, int.alu.rc]
     verified_hw: []
@@ -28,36 +29,36 @@ items:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-2 (addc, adde, subfc, subfe, addic, addic., subfic, addze, addme, subfze, subfme, XER.CA)"
+    spec: "pem Table 4-1 (addc/o, adde/o, subfc/o, subfe/o, addic, addic., subfic, addze/o, addme/o, subfze/o, subfme/o, XER.CA)"
     coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [int.alu.addc_adde, int.alu.subfc_subfe, int.alu.imm_carry, int.alu.unary_carry]
+    tests: [int.alu.addc_adde, int.alu.subfc_subfe, int.alu.imm_carry, int.alu.unary_carry, int.alu.carry_ovf]
     verified_hw: []
 
   ppc.inst.compare:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-3 (cmpw, cmplw, cmpwi, cmplwi, CR0..CR7 & XER.SO copy)"
+    spec: "pem Table 4-2 (cmpw, cmplw, cmpwi, cmplwi, CR0..CR7 & XER.SO copy)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.alu.cmpw, int.alu.cmplw, int.alu.cmpwi, int.alu.cmplwi, int.alu.cmp_crn]
     verified_hw: []
 
-  # --- Condition Register Logical & Move (PEM Table 4-15) ---
+  # --- Condition Register Logical & Move (PEM Tables 4-22, 4-25) ---
   ppc.inst.cr_ops:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-15 (crand, cror, crxor, crnand, crnor, creqv, crandc, crorc, mcrf, mtcrf, mfcr, mcrxr)"
+    spec: "pem Tables 4-22 & 4-25 (crand, cror, crxor, crnand, crnor, creqv, crandc, crorc, mcrf, mtcrf, mfcr, mcrxr)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.cr.logic, int.cr.mcrf_mtcrf, int.cr.mcrxr]
     verified_hw: []
 
-  # --- Logic & Sign-Extension (PEM Table 4-4) ---
+  # --- Logic & Sign-Extension (PEM Table 4-3) ---
   ppc.inst.logic:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-4 (and, or, xor, nand, nor, eqv, andc, orc, ori, oris, xori, xoris, andi., andis.)"
+    spec: "pem Table 4-3 (and, or, xor, nand, nor, eqv, andc, orc, ori, oris, xori, xoris, andi., andis.)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.logic.and, int.logic.or, int.logic.xor, int.logic.nand, int.logic.nor, int.logic.eqv, int.logic.andc, int.logic.orc, int.logic.imm, int.logic.imm_hi]
     verified_hw: []
@@ -66,17 +67,17 @@ items:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-4 (cntlzw, extsb, extsh)"
+    spec: "pem Table 4-3 (cntlzw, extsb, extsh)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.logic.cntlzw, int.logic.extsb, int.logic.extsh]
     verified_hw: []
 
-  # --- Rotate & Shift (PEM Table 4-5) ---
+  # --- Rotate & Shift (PEM Tables 4-4, 4-5) ---
   ppc.inst.rotate:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-5 (rlwinm incl. SH=0, rlwnm, rlwimi — including wrap-around MB > ME masks)"
+    spec: "pem Table 4-4 (rlwinm incl. SH=0, rlwnm, rlwimi — including wrap-around MB > ME masks)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.shift.rlwinm, int.shift.rlwnm, int.shift.rlwimi]
     verified_hw: []
@@ -90,41 +91,40 @@ items:
     tests: [int.shift.slw, int.shift.srw, int.shift.sraw, int.shift.sraw_ca, int.shift.srawi_ca]
     verified_hw: []
 
-  # --- Multiply & Divide (PEM Table 4-2) ---
+  # --- Multiply & Divide (PEM Table 4-1, Ch. 8 divw/divwu) ---
   ppc.inst.muldiv:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-2 (mullw, mullwo, mulhw, mulhwu, mulli, divw, divwu)"
-    coverage: { normal: tested, edge: partial, trap: n/a }
-    tests: [int.muldiv.mullw, int.muldiv.mullwo, int.muldiv.mulhw, int.muldiv.mulhwu, int.muldiv.mulli, int.muldiv.divw, int.muldiv.divwu]
+    spec: "pem Table 4-1 & Ch.8 (mullw/o, mulhw, mulhwu, mulli, divw/o, divwu/o incl. 0x80000000/-1 & div-by-0)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.muldiv.mullw, int.muldiv.mullwo, int.muldiv.mulhw, int.muldiv.mulhwu, int.muldiv.mulli, int.muldiv.divw, int.muldiv.divwu, int.muldiv.div_edge, int.muldiv.divwo]
     verified_hw: []
-    notes: "divw 0x80000000/-1 & divw/divwu by 0 deferred until gxemul X.21 fixes host SIGFPE."
 
-  # --- Memory, Multiple, String, Byte-Reversed & Atomic (PEM Tables 4-9..4-13) ---
+  # --- Memory, Multiple, String, Byte-Reversed & Atomic (PEM Tables 4-13..4-17, 4-27, 4-31) ---
   ppc.inst.loadstore:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Tables 4-9..4-11 (lbz/lhz/lha/lwz, stb/sth/stw, update, indexed, indexed-update, sync/eieio/isync)"
+    spec: "pem Tables 4-13..4-14, 4-27, 4-31 (lbz/lhz/lha/lwz, stb/sth/stw, all update/indexed/indexed-update, sync/eieio/isync)"
     coverage: { normal: tested, edge: tested, trap: untested }
-    tests: [mem.loadstore.lbz, mem.loadstore.lhz, mem.loadstore.lha, mem.loadstore.lwz, mem.loadstore.stb_sth, mem.loadstore.update_idx, mem.loadstore.idx_all, mem.loadstore.barriers]
+    tests: [mem.loadstore.lbz, mem.loadstore.lhz, mem.loadstore.lha, mem.loadstore.lwz, mem.loadstore.stb_sth, mem.loadstore.update_idx, mem.loadstore.idx_all, mem.loadstore.idx_rest, mem.loadstore.barriers]
     verified_hw: []
 
   ppc.inst.loadstore_multi_str:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-12 (lmw, stmw, lswi, stswi, lswx, stswx)"
+    spec: "pem Tables 4-16..4-17 (lmw, stmw, lswi/stswi incl. NB=0 = 32 bytes, lswx/stswx incl. XER=0)"
     coverage: { normal: tested, edge: tested, trap: untested }
-    tests: [mem.loadstore.lmw_stmw, mem.loadstore.lswi_stswi, mem.loadstore.lswx_stswx]
+    tests: [mem.loadstore.lmw_stmw, mem.loadstore.lswi_stswi, mem.loadstore.lswi_nb0, mem.loadstore.lswx_stswx, mem.loadstore.lswx_zero]
     verified_hw: []
 
   ppc.inst.byte_reversed:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-11 (lhbrx, lwbrx, sthbrx, stwbrx)"
+    spec: "pem Table 4-15 (lhbrx, lwbrx, sthbrx, stwbrx)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [mem.loadstore.brx, mem.loadstore.hbrx]
     verified_hw: []
@@ -133,66 +133,94 @@ items:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-13 (lwarx, stwcx. reservation succeed & fail CR0[EQ])"
+    spec: "pem Table 4-27 (lwarx, stwcx. reservation succeed & fail CR0[EQ])"
     coverage: { normal: tested, edge: tested, trap: untested }
     tests: [mem.loadstore.lwarx_stwcx, mem.loadstore.stwcx_fail]
     verified_hw: []
 
-  # --- Control Flow (PEM Table 4-14) ---
+  # --- Control Flow (PEM Tables 4-20, 4-21) ---
   ppc.inst.branches:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-14 (b, bl, bc/beq..bso/bns/crN, bdnz, bdz, bdnzt/f, bctr, bctrl, blr, blrl, beqlr/bnelr)"
+    spec: "pem Table 4-21 (b, bl, bc/bcl/beq..bso/bns/crN, bdnz, bdz, bdnzt, bctr/bctrl/bcctr, blr/blrl/beqlr/bnelr)"
     coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [flow.branch.cond, flow.branch.bso_crn, flow.branch.bdnz, flow.branch.bdz_cond, flow.branch.bctrl, flow.branch.blrl_beqlr]
+    tests: [flow.branch.cond, flow.branch.bso_crn, flow.branch.bdnz, flow.branch.bdz_cond, flow.branch.bctrl, flow.branch.blrl_beqlr, flow.branch.bcctr_bcl]
     verified_hw: []
 
-  # --- IEEE-754 Floating Point & FPSCR (PEM Tables 4-6..4-8) ---
+  # --- IEEE-754 Floating Point & FPSCR (PEM Tables 2-4..2-5, 4-6..4-12, 4-18..4-19) ---
   ppc.inst.fp_arith:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-6 (double & single fadd/fsub/fmul/fdiv/fmadd/fmsub/fnmadd/fnmsub, fabs/fnabs/fneg/fmr, frsp, lfs/stfs/indexed)"
+    spec: "pem Tables 4-6..4-8, 4-12, 4-18..4-19 (fadd..fnmsub double & single, fabs/fnabs/fneg/fmr, frsp, lfs/lfd/stfs/stfd update & indexed)"
     coverage: { normal: tested, edge: tested, trap: untested }
-    tests: [fp.ieee.fadd, fp.ieee.fsub, fp.ieee.fmul, fp.ieee.fdiv, fp.ieee.fmadd, fp.ieee.fma_all, fp.ieee.single, fp.ieee.abs_neg, fp.ieee.frsp, fp.ieee.mem_sp_idx]
+    tests: [fp.ieee.fadd, fp.ieee.fsub, fp.ieee.fmul, fp.ieee.fdiv, fp.ieee.fmadd, fp.ieee.fma_all, fp.ieee.single, fp.ieee.abs_neg, fp.ieee.frsp, fp.ieee.mem_sp_idx, fp.ieee.mem_upd_idx]
     verified_hw: []
 
   ppc.inst.fp_cmp_cvt:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Tables 4-6..4-7 (fctiw, fctiwz, fcmpu, fcmpo incl. ±Inf/NaN/VXVC)"
+    spec: "pem Tables 4-8..4-10, App. D.4.2 (fctiw, fctiwz incl. overflow/Inf/NaN saturation & VXCVI, fcmpu, fcmpo incl. VXVC)"
     coverage: { normal: tested, edge: tested, trap: untested }
-    tests: [fp.ieee.fctiwz, fp.ieee.fctiw_rm, fp.ieee.fcmpu, fp.ieee.fcmpo]
+    tests: [fp.ieee.fctiwz, fp.ieee.fctiwz_sat, fp.ieee.fctiw_rm, fp.ieee.fcmpu, fp.ieee.fcmpo]
     verified_hw: []
 
   ppc.inst.fpscr:
     kind: instruction
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem Table 4-8 (mffs, mtfsf, mtfsfi, mtfsb0, mtfsb1, mcrfs, FPSCR[RN] 0..3, FP Rc=1 CR1)"
+    spec: "pem Tables 2-4..2-5, 4-11 (mffs, mtfsf, mtfsfi, mtfsb0/1, mcrfs clear, FPRF, sticky OX/UX/ZX/XX/VX*, read-only FEX/VX, RN 0..3, Rc=1 CR1)"
     coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [fp.ieee.fpscr, fp.ieee.rm_arith, fp.ieee.rc1]
+    tests: [fp.ieee.fpscr, fp.ieee.fpscr_flags, fp.ieee.fpscr_fprf, fp.ieee.fpscr_ro_mcrfs, fp.ieee.rm_arith, fp.ieee.rc1]
     verified_hw: []
 
-  # --- PPC601 POWER-Bridge Extensions (IBM 7011-250) ---
+  # --- Optional 32-bit Graphics & Time Base (PEM §4.1.3.2.3, Tables 4-6, 4-19, 4-28; MPC604 §1.3.3) ---
+  ppc.inst.opt_graphics:
+    kind: instruction
+    variants: [ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem §4.1.3.2.3 & mpc604 §1.3.3 (optional graphics group: fsel, stfiwx, fres, frsqrte — absent on 601)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [fp.opt_gfx.fsel, fp.opt_gfx.stfiwx, fp.opt_gfx.fres, fp.opt_gfx.frsqrte]
+    verified_hw: []
+
+  ppc.inst.timebase:
+    kind: instruction
+    variants: [ppc603, ppc604, ppc750, mpc7400, ppc970]
+    mode: user
+    spec: "pem Table 4-28..4-29 (mftb TBR 268, mftbu TBR 269 — absent on 601 which uses mfspr rtcu/rtcl)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [sys.timebase.mftb]
+    verified_hw: []
+
+  # --- PPC601 POWER-Bridge Extensions (IBM 7011-250, MPC601UM Ch. 3 & Ch. 10) ---
   ppc.inst.ppc601_power:
     kind: instruction
     variants: [ppc601]
     mode: user
-    spec: "mpc601 §10 (abs, nabs, doz, dozi, mul, div, maskg, maskir, MQ SPR 0)"
-    coverage: { normal: tested, edge: partial, trap: untested }
-    tests: [int.ppc601.abs, int.ppc601.nabs, int.ppc601.doz, int.ppc601.dozi, int.ppc601.mul_mq, int.ppc601.div_mq, int.ppc601.mask, int.ppc601.mq]
+    spec: "mpc601 Tables 3-2, 3-40, 3-44 (abs, nabs, doz, dozi, mul, div, divs/divso, clcs, MQ SPR 0, RTCU/RTCL/DEC_U SPR 4..6)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [int.ppc601.abs, int.ppc601.nabs, int.ppc601.doz, int.ppc601.dozi, int.ppc601.mul_mq, int.ppc601.div_mq, int.ppc601.divs_mq, int.ppc601.clcs, int.ppc601.mq, int.ppc601.rtc_dec]
     verified_hw: []
-    notes: "Gated on CAP_PPC_601 (PVR>>16 == 1 or user-mode MQ probe); skipped on 603/604/750/970. Verify on IBM 7011-250."
+    notes: "Gated on CAP_PPC_601 (PVR>>16 == 1); verified on lemu 40p -cpu 601. Verify on real IBM 7011-250."
+
+  ppc.inst.ppc601_shift_str:
+    kind: instruction
+    variants: [ppc601]
+    mode: user
+    spec: "mpc601 Tables 3-7 & 3-20 (maskg, maskir, rlmi, rrib, slq/sliq/sllq/slliq/sle/sleq, srq/sriq/srlq/srliq/sre/sreq, sraq/sraiq/srea, lscbx.)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [int.ppc601.mask, int.ppc601.rlmi, int.ppc601.rrib, int.ppc601.mq_shift, int.ppc601.lscbx]
+    verified_hw: []
 
   # --- Deferred Optional / 64-bit / SIMD Extensions ---
   ppc.inst.ppc64:
     kind: instruction
     variants: [ppc970]
     mode: user
-    spec: "64-bit PEM (ld/std/lwa, mulld/divd, sld/srd/srad, rldicl/rldicr/rldimi, fcfid/fctid)"
+    spec: "64-bit PEM (ld/std/lwa, mulld/divd, sld/srd/srad, rldicl/rldicr/rldimi, fcfid/fctid, fsqrt/fsqrts)"
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []
@@ -211,18 +239,18 @@ items:
     kind: behavior
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: user
-    spec: "pem §4.2 (rA=0 means literal 0 in addi/load/store, never GPR0)"
+    spec: "pem §4.2 (rA=0 means literal 0 in addi/load/store/indexed, never GPR0)"
     coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [arch.edge.r0_base]
+    tests: [arch.edge.r0_base, arch.edge.r0_idx]
     verified_hw: []
 
   ppc.behav.traps:
     kind: behavior
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: priv
-    spec: "pem §6.4 (tw/twi taken & not-taken, illegal 0x0700, FP Unavailable 0x0800, System Call 0x0c00)"
+    spec: "pem §6.4.7 Table 6-14 & §6.4.11; mpc601 Table 5-2 (tw/twi, illegal/priv/FP-en SRR1[11:14], FP Unavail 0x0800, SC 0x0c00, Trace 0x0d00 / 601 0x2000)"
     coverage: { normal: tested, edge: tested, trap: tested }
-    tests: [flow.branch.trap_notaken, trap.core.sc, trap.prog.tw, trap.prog.twi, trap.prog.tw_cond, trap.prog.illegal, trap.prog.fpu_unavail]
+    tests: [flow.branch.trap_notaken, trap.core.sc, trap.prog.tw, trap.prog.twi, trap.prog.tw_cond, trap.prog.illegal, trap.prog.fpu_unavail, trap.prog.priv, trap.prog.srr1, trap.trace.se]
     verified_hw: []
 
   ppc.behav.unalign_access:
@@ -247,7 +275,7 @@ items:
     kind: behavior
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: priv
-    spec: "pem §5 (dcbz, dcbf, icbi self-modifying code sequence)"
+    spec: "pem §5 & Table 4-32 (dcbz, dcbf, dcbst, dcbt, dcbtst, icbi self-modifying code sequence)"
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []

@@ -193,7 +193,23 @@ def _ensure_prep_jump_rom(bdir: str) -> str:
     return rom_path
 
 
-def run_ppc(gxemul: str, lemu_dir: str, check_known: bool) -> int:
+def _unexpected_fails(out: str, known_ids: set[str]) -> list[str]:
+    bad: list[str] = []
+    for line in out.splitlines():
+        if line.startswith("@FAIL "):
+            cid = ""
+            for tok in line.split():
+                if tok.startswith("id="):
+                    cid = tok[3:]
+                    break
+            if cid not in known_ids:
+                bad.append(cid or line)
+    if "@VERDICT " not in out:
+        bad.append("<no @VERDICT>")
+    return bad
+
+
+def run_ppc(gxemul: str, lemu_dir: str, check_qemu: bool, check_known: bool) -> int:
     bdir = os.path.join(REPO_ROOT, "build", "ppc")
     failures = 0
 
@@ -213,25 +229,33 @@ def run_ppc(gxemul: str, lemu_dir: str, check_known: bool) -> int:
     if os.path.exists(lbin):
         rom_path = _ensure_prep_jump_rom(bdir)
         prep_elf = os.path.join(bdir, "opcode-gym-ppc-prep.elf")
-        for label, cpu in [
-            ("lemu 40p (PPC601 + POWER-bridge + traps)", "601"),
-            ("lemu 40p (PPC750 + traps)", "750"),
+        for label, cpu, known_lemu in [
+            ("lemu 40p (PPC601 + POWER-bridge + traps) [3 known lemu/QEMU 601 bugs]", "601",
+             {"int.ppc601.clcs.0", "int.ppc601.rtc_dec.0", "trap.trace.se.601"}),
+            ("lemu 40p (PPC750 + traps) [1 known lemu/QEMU fres(+0) bug]", "750",
+             {"fp.opt_gfx.fres.zero"}),
         ]:
-            ok, _ = run_lemu_serial(
+            ok, out = run_lemu_serial(
                 label,
                 [lbin, "-M", "40p", "-cpu", cpu, "-bios", rom_path,
                  "-device", f"loader,file={prep_elf}",
                  "-display", "none", "-vga", "none", "-monitor", "none"],
             )
-            if not ok:
+            if check_qemu:
+                if not ok:
+                    failures += 1
+            elif _unexpected_fails(out, known_lemu):
                 failures += 1
         if os.path.isdir(lbios):
-            ok, _ = run_lemu_serial(
-                "lemu mac99 (G4 MPC7400, OpenBIOS OFW)",
+            ok, out = run_lemu_serial(
+                "lemu mac99 (G4 MPC7400, OpenBIOS OFW) [1 known lemu/QEMU fres(+0) bug]",
                 [lbin, "-L", lbios, "-M", "mac99", "-nographic", "-monitor", "none",
                  "-kernel", os.path.join(bdir, "opcode-gym-ppc-ofw.bin")],
             )
-            if not ok:
+            if check_qemu:
+                if not ok:
+                    failures += 1
+            elif _unexpected_fails(out, {"fp.opt_gfx.fres.zero"}):
                 failures += 1
 
     if os.path.exists(gxemul):
@@ -267,7 +291,7 @@ def main() -> int:
     if args.arch in ("mipsel", "all"):
         failures += run_mips(args.gxemul, args.lemu, big_endian=False, check_known=args.check_gxemul_known)
     if args.arch in ("ppc", "all"):
-        failures += run_ppc(args.gxemul, args.lemu, args.check_gxemul_known)
+        failures += run_ppc(args.gxemul, args.lemu, args.check_qemu, args.check_gxemul_known)
     return 1 if failures else 0
 
 

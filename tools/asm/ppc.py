@@ -32,7 +32,7 @@ FPRS.update({f"%f{i}": i for i in range(32)})
 FPRS.update({str(i): i for i in range(32)})
 
 SPRS = {
-    "mq": 0, "xer": 1, "rtcu": 4, "rtcl": 5, "lr": 8, "ctr": 9,
+    "mq": 0, "xer": 1, "rtcu": 4, "rtcl": 5, "dec_u": 6, "lr": 8, "ctr": 9,
     "dsisr": 18, "dar": 19, "dec": 22, "sdr1": 25, "srr0": 26, "srr1": 27,
     "tbl": 268, "tbu": 269,
     "sprg0": 272, "sprg1": 273, "sprg2": 274, "sprg3": 275,
@@ -112,14 +112,28 @@ X_LOG_3 = {
     "slw": 24, "and": 28, "andc": 60, "nor": 124, "eqv": 284, "xor": 316,
     "orc": 412, "or": 444, "nand": 476, "srw": 536, "sraw": 792,
     # PPC601 POWER-bridge:
-    "maskg": 29, "maskir": 541,
+    "maskg": 29, "slq": 152, "sle": 153, "sllq": 216, "sleq": 217,
+    "rrib": 537, "maskir": 541,
+    "srq": 664, "sre": 665, "srlq": 728, "sreq": 729,
+    "sraq": 920, "srea": 921,
 }
 X_LOG_2 = {"cntlzw": 26, "extsh": 922, "extsb": 954}
+# Opcode 31 X-form immediate shift (ra, rs, sh):
+X_SH_IMM = {
+    "srawi": 824,
+    # PPC601 POWER-bridge:
+    "sliq": 184, "slliq": 248, "sriq": 696, "srliq": 760, "sraiq": 952,
+}
+# Opcode 31 X-form cache management (ra, rb):
+X_CACHE_2 = {
+    "dcbst": 54, "dcbf": 86, "dcbtst": 246, "dcbt": 278, "icbi": 982, "dcbz": 1014,
+}
 
 # Opcode 31 X-form indexed loads/stores (rt/rs, ra, rb):
 X_MEM_3 = {
     "lwarx": 20, "lwzx": 23, "lwzux": 55, "lbzx": 87, "lbzux": 119,
     "stwcx.": 150, "stwx": 151, "stwux": 183, "stbx": 215, "stbux": 247,
+    "lscbx": 277, "lscbx.": 277,
     "lhzx": 279, "lhzux": 311, "lhax": 343, "lhaux": 375, "sthx": 407, "sthux": 439,
     "lswx": 533, "lwbrx": 534, "stswx": 661, "stwbrx": 662, "lhbrx": 790, "sthbrx": 918,
 }
@@ -128,6 +142,7 @@ X_MEM_3 = {
 X_FPMEM_3 = {
     "lfsx": 535, "lfsux": 567, "lfdx": 599, "lfdux": 631,
     "stfsx": 663, "stfsux": 695, "stfdx": 727, "stfdux": 759,
+    "stfiwx": 983,
 }
 
 # Opcode 19 CR logical ops (bt, ba, bb):
@@ -660,6 +675,21 @@ class PpcAssembler:
         if mnem in ("beqlr", "bnelr"):
             bo, bi = (12, 2) if mnem == "beqlr" else (4, 2)
             return [enc_x(19, bo, bi, 0, 16, 0)]
+        if mnem in ("bcctr", "bcctrl"):
+            lk = 1 if mnem == "bcctrl" else 0
+            bo, _ = _eval_expr(args[0], symbols, local_labels, cur_pos)
+            bi, _ = _eval_expr(args[1], symbols, local_labels, cur_pos)
+            return [enc_x(19, bo & 31, bi & 31, 0, 528, lk)]
+        if mnem in ("beqctr", "bnectr", "beqctrl", "bnectrl"):
+            lk = 1 if mnem.endswith("l") else 0
+            bo, bi = (12, 2) if mnem.startswith("beq") else (4, 2)
+            return [enc_x(19, bo, bi, 0, 528, lk)]
+
+        # Cache management (op 31: dcbf/dcbst/dcbt/dcbtst/dcbz/icbi rA, rB)
+        if mnem in X_CACHE_2:
+            return [enc_x(31, 0, parse_gpr(args[0]), parse_gpr(args[1]), X_CACHE_2[mnem], 0)]
+        if mnem == "clcs":
+            return [enc_x(31, parse_gpr(args[0]), parse_gpr(args[1]), 0, 531, 0)]
 
         # Condition Register logical & move ops
         if mnem in CR_LOG_3:
@@ -719,17 +749,18 @@ class PpcAssembler:
             mb, _ = _eval_expr(args[3], symbols, local_labels, cur_pos)
             me, _ = _eval_expr(args[4], symbols, local_labels, cur_pos)
             return [(op << 26) | (rs << 21) | (ra << 16) | ((sh & 31) << 11) | ((mb & 31) << 6) | ((me & 31) << 1) | rc]
-        if mnem in ("rlwnm", "rlwnm."):
+        if mnem in ("rlwnm", "rlwnm.", "rlmi", "rlmi."):
             rc = 1 if mnem.endswith(".") else 0
+            op = 22 if mnem.startswith("rlmi") else 23
             ra, rs, rb = parse_gpr(args[0]), parse_gpr(args[1]), parse_gpr(args[2])
             mb, _ = _eval_expr(args[3], symbols, local_labels, cur_pos)
             me, _ = _eval_expr(args[4], symbols, local_labels, cur_pos)
-            return [(23 << 26) | (rs << 21) | (ra << 16) | (rb << 11) | ((mb & 31) << 6) | ((me & 31) << 1) | rc]
-        if mnem in ("srawi", "srawi."):
+            return [(op << 26) | (rs << 21) | (ra << 16) | (rb << 11) | ((mb & 31) << 6) | ((me & 31) << 1) | rc]
+        if mnem.rstrip(".") in X_SH_IMM:
             rc = 1 if mnem.endswith(".") else 0
             ra, rs = parse_gpr(args[0]), parse_gpr(args[1])
             sh, _ = _eval_expr(args[2], symbols, local_labels, cur_pos)
-            return [enc_x(31, rs, ra, sh & 31, 824, rc)]
+            return [enc_x(31, rs, ra, sh & 31, X_SH_IMM[mnem.rstrip(".")], rc)]
 
         # D-form memory
         if mnem in D_MEM_OPS:
@@ -804,6 +835,12 @@ class PpcAssembler:
             return [enc_x(63, bf << 2, fa, fb, xo, 0)]
         if base in FP_X_2:
             return [enc_x(63, parse_fpr(args[0]), 0, parse_fpr(args[1]), FP_X_2[base], rc)]
+        if base == "fsel":
+            return [enc_a(63, parse_fpr(args[0]), parse_fpr(args[1]), parse_fpr(args[3]), parse_fpr(args[2]), 23, rc)]
+        if base == "fres":
+            return [enc_a(59, parse_fpr(args[0]), 0, parse_fpr(args[1]), 0, 24, rc)]
+        if base == "frsqrte":
+            return [enc_a(63, parse_fpr(args[0]), 0, parse_fpr(args[1]), 0, 26, rc)]
         is_s = base.endswith("s") and base[:-1] in (*FP_A_2, *FP_A_MUL, *FP_A_3)
         fp_op = 59 if is_s else 63
         fp_base = base[:-1] if is_s else base

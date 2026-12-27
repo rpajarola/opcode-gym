@@ -35,12 +35,14 @@ _start:
 	mtmsr	r3
 	isync
 
-	/* Install exception vector trampolines at 0x0300, 0x0600, 0x0700, 0x0800, 0x0c00 */
+	/* Install exception vector trampolines at 0x0300, 0x0600, 0x0700, 0x0800, 0x0c00, 0x0d00, 0x2000 */
 	ldaddr	r3, prep_exc_dsi;   li r4, 0x0300; bl install_prep_vec
 	ldaddr	r3, prep_exc_align; li r4, 0x0600; bl install_prep_vec
 	ldaddr	r3, prep_exc_prog;  li r4, 0x0700; bl install_prep_vec
 	ldaddr	r3, prep_exc_fpu;   li r4, 0x0800; bl install_prep_vec
 	ldaddr	r3, prep_exc_sc;    li r4, 0x0c00; bl install_prep_vec
+	ldaddr	r3, prep_exc_trace; li r4, 0x0d00; bl install_prep_vec
+	ldaddr	r3, prep_exc_rmode; li r4, 0x2000; bl install_prep_vec
 
 	/* Build struct og_rt_ops (40 bytes) */
 	ldaddr	r3, prep_ops_buf
@@ -183,6 +185,8 @@ prep_exc_align: li r3, 0x0600; li r4, OG_TRAP_UNALIGN; b prep_exc_common
 prep_exc_prog:  li r3, 0x0700; li r4, OG_TRAP_ILLEGAL; b prep_exc_common
 prep_exc_fpu:   li r3, 0x0800; li r4, OG_TRAP_FEN;     b prep_exc_common
 prep_exc_sc:    li r3, 0x0c00; li r4, OG_TRAP_OTHER;   b prep_exc_common
+prep_exc_trace: li r3, 0x0d00; li r4, OG_TRAP_OTHER;   b prep_exc_common
+prep_exc_rmode: li r3, 0x2000; li r4, OG_TRAP_OTHER;   b prep_exc_common
 
 prep_exc_common:
 	mfspr	r6, sprg0
