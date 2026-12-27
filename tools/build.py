@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -346,7 +347,7 @@ def build_ppc(outdir: str) -> None:
 
     targets = [
         ("gxemul", "rt/ppc/rt_gxemul.S",      0x00010000, "elf32"),
-        ("ofw",    "rt/ppc/rt_ofw.S",         0x00100000, "elf32"),
+        ("ofw",    "rt/ppc/rt_ofw.S",         0x01000000, "elf32"),
         ("linux",  "rt/ppc/rt_linux.S",       0x10000000, "elf32"),
         ("posix",  "rt/ppc/rt_posix_entry.S", 0x00000000, "posix_c"),
     ]
@@ -375,6 +376,15 @@ def build_ppc(outdir: str) -> None:
             with open(out_path, "wb") as f:
                 f.write(elf_bytes)
             os.chmod(out_path, 0o755)
+            if name == "ofw":
+                # Also emit flat binary linked at 0x01000000 for QEMU/LEMU OpenBIOS -kernel
+                raw_bin = bytearray(img.data)
+                for off in img.relocs32:
+                    v = struct.unpack_from(">I", raw_bin, off)[0]
+                    struct.pack_into(">I", raw_bin, off, (v + base_vaddr) & 0xffffffff)
+                bin_path = os.path.join(outdir, f"opcode-gym-ppc-{name}.bin")
+                with open(bin_path, "wb") as f:
+                    f.write(raw_bin)
             lst_path = os.path.join(outdir, f"opcode-gym-ppc-{name}.lst")
             with open(lst_path, "w", encoding="utf-8") as f:
                 f.write("\n".join(img.listing) + "\n")

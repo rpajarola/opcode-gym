@@ -224,8 +224,27 @@ mips_detect_priv:
 	addiu	$t4, $zero, 3
 	srl	$t5, $t0, 8
 	andi	$t5, $t5, 0xff			/* Imp = PRId<15:8> */
+	srl	$t7, $t0, 16
+	andi	$t7, $t7, 0xff			/* CompanyID = PRId<23:16> */
 
-	/* Imp >= 4 implies MIPS II + MIPS III (R4000/R4400/R4600/R5000/R10000) */
+	/* CompanyID != 0 => MIPS32/MIPS64 architecture: check CP0 Config.AT<14:13> */
+	beq	$t7, $zero, .Llegacy_prid
+	nop
+	ori	$t4, $t4, 0x08			/* MIPS32/64 always includes MIPS II */
+	mfc0	$t6, $16			/* CP0 Config */
+	nop
+	srl	$t6, $t6, 13
+	andi	$t6, $t6, 3			/* AT: 0=MIPS32, 1/2=MIPS64 */
+	beq	$t6, $zero, 2f
+	nop
+	ori	$t4, $t4, 0x04			/* CAP_MIPS_III (64-bit) */
+	addiu	$t3, $zero, 64
+	sw	$t3, 48 + LO_OFF($a0)		/* word_bits = 64 */
+	b	2f
+	nop
+
+.Llegacy_prid:
+	/* Legacy Imp >= 4 implies MIPS II + MIPS III (R4000/R4400/R4600/R5000/R10000) */
 	sltiu	$t6, $t5, 4
 	bne	$t6, $zero, 2f
 	nop
