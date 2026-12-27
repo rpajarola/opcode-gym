@@ -144,13 +144,13 @@ def run_ppc(gxemul: str, check_known: bool) -> int:
 
     if os.path.exists(gxemul):
         for label, extra_args, elf in [
-            ("gxemul macppc g4 (OpenFirmware runtime)",
+            ("gxemul macppc g4 (OpenFirmware runtime) [known gxemul X.21 + lswi/fdivs/FPSCR/addo]",
              ["-E", "macppc", "-e", "g4"], "opcode-gym-ppc-ofw.elf"),
-            ("gxemul testppc (PPC750 + traps)",
+            ("gxemul testppc (PPC750 + traps) [known gxemul X.21 + lswi/fdivs/FPSCR/addo]",
              ["-E", "testppc", "-C", "PPC750"], "opcode-gym-ppc-gxemul.elf"),
         ]:
-            ok, _ = run_cmd(label, [gxemul, "-q"] + extra_args + [os.path.join(bdir, elf)])
-            if not ok:
+            ok, _ = run_cmd(label, [gxemul, "-q"] + extra_args + [os.path.join(bdir, elf)], timeout=6)
+            if check_known and not ok:
                 failures += 1
     return failures
 

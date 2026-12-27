@@ -10,6 +10,7 @@
 .equ OG_TRAP_ARITH,   1
 .equ OG_TRAP_ILLEGAL, 2
 .equ OG_TRAP_UNALIGN, 3
+.equ OG_TRAP_FEN,     4
 .equ OG_TRAP_MEM,     5
 .equ OG_TRAP_OTHER,   7
 
@@ -32,10 +33,11 @@ _start:
 	mtmsr	r3
 	isync
 
-	/* Install exception vector trampolines at 0x0300, 0x0600, 0x0700, 0x0c00 */
+	/* Install exception vector trampolines at 0x0300, 0x0600, 0x0700, 0x0800, 0x0c00 */
 	ldaddr	r3, ppc_exc_dsi;   li r4, 0x0300; bl install_ppc_vec
 	ldaddr	r3, ppc_exc_align; li r4, 0x0600; bl install_ppc_vec
 	ldaddr	r3, ppc_exc_prog;  li r4, 0x0700; bl install_ppc_vec
+	ldaddr	r3, ppc_exc_fpu;   li r4, 0x0800; bl install_ppc_vec
 	ldaddr	r3, ppc_exc_sc;    li r4, 0x0c00; bl install_ppc_vec
 
 	/* Build struct og_rt_ops (40 bytes) */
@@ -180,6 +182,7 @@ ppc_try_done:
 ppc_exc_dsi:   li r3, 0x0300; li r4, OG_TRAP_MEM;     b ppc_exc_common
 ppc_exc_align: li r3, 0x0600; li r4, OG_TRAP_UNALIGN; b ppc_exc_common
 ppc_exc_prog:  li r3, 0x0700; li r4, OG_TRAP_ILLEGAL; b ppc_exc_common
+ppc_exc_fpu:   li r3, 0x0800; li r4, OG_TRAP_FEN;     b ppc_exc_common
 ppc_exc_sc:    li r3, 0x0c00; li r4, OG_TRAP_OTHER;   b ppc_exc_common
 
 ppc_exc_common:

@@ -91,7 +91,7 @@ D_MEM_OPS = {
 }
 D_FPMEM_OPS = {"lfs": 48, "lfsu": 49, "lfd": 50, "lfdu": 51, "stfs": 52, "stfsu": 53, "stfd": 54, "stfdu": 55}
 D_ALU_RS_RA = {"ori": 24, "oris": 25, "xori": 26, "xoris": 27, "andi.": 28, "andis.": 29}
-D_ALU_RT_RA = {"mulli": 7, "subfic": 8, "addic": 12, "addic.": 13, "addi": 14, "addis": 15}
+D_ALU_RT_RA = {"mulli": 7, "subfic": 8, "dozi": 9, "addic": 12, "addic.": 13, "addi": 14, "addis": 15}
 
 # Opcode 31 XO-form (rd, ra, rb):
 XO_3 = {
@@ -99,7 +99,7 @@ XO_3 = {
     "subfe": 136, "adde": 138, "mullw": 235, "add": 266,
     "divwu": 459, "divw": 491,
     # PPC601 POWER-bridge 3-operand ops:
-    "mul": 107, "doz": 264, "div": 331,
+    "mul": 107, "doz": 264, "div": 331, "divs": 363,
 }
 XO_2 = {
     "neg": 104, "subfze": 200, "addze": 202, "subfme": 232, "addme": 234,
@@ -111,15 +111,29 @@ XO_2 = {
 X_LOG_3 = {
     "slw": 24, "and": 28, "andc": 60, "nor": 124, "eqv": 284, "xor": 316,
     "orc": 412, "or": 444, "nand": 476, "srw": 536, "sraw": 792,
-    "maskg": 29,  # PPC601
+    # PPC601 POWER-bridge:
+    "maskg": 29, "maskir": 541,
 }
 X_LOG_2 = {"cntlzw": 26, "extsh": 922, "extsb": 954}
 
 # Opcode 31 X-form indexed loads/stores (rt/rs, ra, rb):
 X_MEM_3 = {
-    "lwarx": 20, "lwzx": 23, "lbzx": 87, "stwx": 151, "stwcx.": 150,
-    "stbx": 215, "lhzx": 279, "lhax": 343, "sthx": 407,
-    "lwbrx": 534, "stwbrx": 662, "lhbrx": 790, "sthbrx": 918,
+    "lwarx": 20, "lwzx": 23, "lwzux": 55, "lbzx": 87, "lbzux": 119,
+    "stwcx.": 150, "stwx": 151, "stwux": 183, "stbx": 215, "stbux": 247,
+    "lhzx": 279, "lhzux": 311, "lhax": 343, "lhaux": 375, "sthx": 407, "sthux": 439,
+    "lswx": 533, "lwbrx": 534, "stswx": 661, "stwbrx": 662, "lhbrx": 790, "sthbrx": 918,
+}
+
+# Opcode 31 X-form indexed FP loads/stores (frt/frs, ra, rb):
+X_FPMEM_3 = {
+    "lfsx": 535, "lfsux": 567, "lfdx": 599, "lfdux": 631,
+    "stfsx": 663, "stfsux": 695, "stfdx": 727, "stfdux": 759,
+}
+
+# Opcode 19 CR logical ops (bt, ba, bb):
+CR_LOG_3 = {
+    "crnor": 33, "crandc": 129, "crxor": 193, "crnand": 225,
+    "crand": 257, "creqv": 289, "crorc": 417, "cror": 449,
 }
 
 # Conditional branch mnemonics -> (BO, BI)
@@ -615,14 +629,57 @@ class PpcAssembler:
             disp = target if aa else (target - cur_pos)
             return [(18 << 26) | _u(disp, 26) & ~3 | (aa << 1) | lk]
 
-        # Conditional branches: beq/bne/blt/bge/ble/bgt/bdnz/bdz target
+        # Conditional branches: beq/bne/blt/bge/ble/bgt/bso/bns/bdnz/bdz [crN,] target
         if mnem in COND_BR:
             bo, bi = COND_BR[mnem]
-            target, _ = _eval_expr(args[0], symbols, local_labels, cur_pos)
+            if len(args) == 2:
+                crn = int(args[0].lower().lstrip("cr"), 0)
+                bi = crn * 4 + (bi & 3)
+                target_s = args[1]
+            else:
+                target_s = args[0]
+            target, _ = _eval_expr(target_s, symbols, local_labels, cur_pos)
             disp = target - cur_pos
             if not (-32768 <= disp <= 32767):
                 raise ValueError(f"PPC conditional branch out of range: {disp} at {stmt!r}")
             return [(16 << 26) | (bo << 21) | (bi << 16) | (_u(disp, 16) & ~3)]
+        if mnem in ("bc", "bcl"):
+            lk = 1 if mnem == "bcl" else 0
+            bo, _ = _eval_expr(args[0], symbols, local_labels, cur_pos)
+            bi, _ = _eval_expr(args[1], symbols, local_labels, cur_pos)
+            target, _ = _eval_expr(args[2], symbols, local_labels, cur_pos)
+            disp = target - cur_pos
+            if not (-32768 <= disp <= 32767):
+                raise ValueError(f"PPC bc out of range: {disp} at {stmt!r}")
+            return [(16 << 26) | ((bo & 31) << 21) | ((bi & 31) << 16) | (_u(disp, 16) & ~3) | lk]
+        if mnem in ("bclr", "bclrl"):
+            lk = 1 if mnem == "bclrl" else 0
+            bo, _ = _eval_expr(args[0], symbols, local_labels, cur_pos)
+            bi, _ = _eval_expr(args[1], symbols, local_labels, cur_pos)
+            return [enc_x(19, bo & 31, bi & 31, 0, 16, lk)]
+        if mnem in ("beqlr", "bnelr"):
+            bo, bi = (12, 2) if mnem == "beqlr" else (4, 2)
+            return [enc_x(19, bo, bi, 0, 16, 0)]
+
+        # Condition Register logical & move ops
+        if mnem in CR_LOG_3:
+            bt, _ = _eval_expr(args[0], symbols, local_labels, cur_pos)
+            ba, _ = _eval_expr(args[1], symbols, local_labels, cur_pos)
+            bb, _ = _eval_expr(args[2], symbols, local_labels, cur_pos)
+            return [enc_x(19, bt & 31, ba & 31, bb & 31, CR_LOG_3[mnem], 0)]
+        if mnem == "mcrf":
+            bfd = int(args[0].lower().lstrip("cr"), 0)
+            bfs = int(args[1].lower().lstrip("cr"), 0)
+            return [enc_x(19, (bfd & 7) << 2, (bfs & 7) << 2, 0, 0, 0)]
+        if mnem == "mcrxr":
+            bfd = int(args[0].lower().lstrip("cr"), 0)
+            return [enc_x(31, (bfd & 7) << 2, 0, 0, 512, 0)]
+
+        # Load/store string immediate: lswi / stswi rD/rS, rA, NB
+        if mnem in ("lswi", "stswi"):
+            xo = 597 if mnem == "lswi" else 725
+            nb, _ = _eval_expr(args[2], symbols, local_labels, cur_pos)
+            return [enc_x(31, parse_gpr(args[0]), parse_gpr(args[1]), nb & 31, xo, 0)]
 
         # Traps: tw to, ra, rb; twi to, ra, simm
         if mnem == "tw":
@@ -694,16 +751,18 @@ class PpcAssembler:
             imm, _ = _eval_expr(args[2], symbols, local_labels, cur_pos)
             return [enc_d(D_ALU_RS_RA[mnem], parse_gpr(args[1]), parse_gpr(args[0]), imm)]
 
-        # X-form indexed memory (rt/rs, ra, rb)
+        # X-form indexed memory (rt/rs, ra, rb) & indexed FP memory
         if mnem in X_MEM_3:
             rc = 1 if mnem.endswith(".") else 0
             return [enc_x(31, parse_gpr(args[0]), parse_gpr(args[1]), parse_gpr(args[2]), X_MEM_3[mnem], rc)]
+        if mnem in X_FPMEM_3:
+            return [enc_x(31, parse_fpr(args[0]), parse_gpr(args[1]), parse_gpr(args[2]), X_FPMEM_3[mnem], 0)]
 
         # Check optional '.' / 'o' suffixes for XO and X-log ops
         rc = 1 if mnem.endswith(".") else 0
         base = mnem[:-1] if rc else mnem
         oe = 0
-        if base.endswith("o") and base[:-1] in XO_3:
+        if base.endswith("o") and (base[:-1] in XO_3 or base[:-1] in XO_2):
             oe = 1
             base = base[:-1]
         if base in XO_3:
@@ -714,6 +773,25 @@ class PpcAssembler:
             return [enc_x(31, parse_gpr(args[1]), parse_gpr(args[0]), parse_gpr(args[2]), X_LOG_3[base], rc)]
         if base in X_LOG_2:
             return [enc_x(31, parse_gpr(args[1]), parse_gpr(args[0]), 0, X_LOG_2[base], rc)]
+
+        # FPSCR instructions (op 63)
+        if base == "mffs":
+            return [enc_x(63, parse_fpr(args[0]), 0, 0, 583, rc)]
+        if base == "mtfsf":
+            fm, _ = _eval_expr(args[0], symbols, local_labels, cur_pos)
+            return [(63 << 26) | ((fm & 0xff) << 17) | (parse_fpr(args[1]) << 11) | (711 << 1) | rc]
+        if base == "mtfsfi":
+            bfd = int(args[0].lower().lstrip("cr"), 0)
+            imm, _ = _eval_expr(args[1], symbols, local_labels, cur_pos)
+            return [(63 << 26) | ((bfd & 7) << 23) | ((imm & 15) << 12) | (134 << 1) | rc]
+        if base in ("mtfsb0", "mtfsb1"):
+            xo = 70 if base == "mtfsb0" else 38
+            crb, _ = _eval_expr(args[0], symbols, local_labels, cur_pos)
+            return [enc_x(63, crb & 31, 0, 0, xo, rc)]
+        if base == "mcrfs":
+            bfd = int(args[0].lower().lstrip("cr"), 0)
+            bfs = int(args[1].lower().lstrip("cr"), 0)
+            return [enc_x(63, (bfd & 7) << 2, (bfs & 7) << 2, 0, 64, 0)]
 
         # Floating point (op 63 double, op 59 single)
         if base in ("fcmpu", "fcmpo"):
