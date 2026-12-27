@@ -250,6 +250,9 @@ v_divzero:	or r2, r0, 8;   br.n m88k_trap_common; or r3, r0, OG_TRAP_ARITH
 v_intovf:	or r2, r0, 9;   br.n m88k_trap_common; or r3, r0, OG_TRAP_ARITH
 v_sfu1p:	or r2, r0, 114; br.n m88k_trap_common; or r3, r0, OG_TRAP_ARITH
 v_sfu1i:	or r2, r0, 115; br.n m88k_trap_common; or r3, r0, OG_TRAP_ARITH
+v_t128:		or r2, r0, 128; br.n m88k_trap_common; or r3, r0, OG_TRAP_OTHER
+v_t129:		or r2, r0, 129; br.n m88k_trap_common; or r3, r0, OG_TRAP_OTHER
+v_t130:		or r2, r0, 130; br.n m88k_trap_common; or r3, r0, OG_TRAP_OTHER
 
 /* 4 KiB-aligned VBR table (8 bytes = 2 instructions per vector) */
 .align 12
@@ -269,7 +272,12 @@ m88k_vbr:
 	.space 824
 	br v_sfu1p;         nop			/* 114: SFU1 precise */
 	br v_sfu1i;         nop			/* 115: SFU1 imprecise */
-	.space 3000
+	/* Vectors 116..127: 12 * 8 = 96 bytes */
+	.space 96
+	br v_t128;          nop			/* 128: user trap tb0 */
+	br v_t129;          nop			/* 129: user trap tb1 */
+	br v_t130;          nop			/* 130: user trap tcnd */
+	.space 3048
 
 .rodata
 str_board_testm88k:

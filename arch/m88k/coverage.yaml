@@ -1,26 +1,26 @@
 arch: m88k
 manuals:
-  mc88100: "Motorola MC88100 RISC Microprocessor User's Manual (2nd ed.)"
+  mc88100: "Motorola MC88100 RISC Microprocessor User's Manual (2nd ed., 1990)"
   mc88110: "Motorola MC88110 Second Generation RISC Microprocessor User's Manual"
 
 items:
-  # --- CPU identification ---
+  # --- CPU identification & control registers (Table 3-6) ---
   m88k.inst.ldcr_pid:
     kind: instruction
     variants: [88100, 88110]
     mode: priv
-    spec: "mc88100 §2.4.1, mc88110 §2.3"
+    spec: "mc88100 §2.4.1, Table 3-6, mc88110 §2.3 (ldcr/stcr/xcr)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [cpu.detect]
     verified_hw: []
     notes: "Reads cr0 (PID): ARN (bits 15:8: 0=88100, 1=88110) and VN (bits 7:1 mask revision)."
 
-  # --- Integer arithmetic ---
+  # --- Integer arithmetic (Table 3-3) ---
   m88k.inst.addu_subu:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3"
+    spec: "mc88100 Table 3-3 (addu, subu reg & imm16)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.alu.addu, int.alu.subu, int.alu.addu_imm, int.alu.subu_imm]
     verified_hw: []
@@ -29,93 +29,94 @@ items:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3"
+    spec: "mc88100 Table 3-3 (trapping signed add, sub reg & imm16)"
     coverage: { normal: tested, edge: tested, trap: tested }
-    tests: [int.alu.add, int.alu.sub, trap.core.add_ovf, trap.core.sub_ovf]
+    tests: [int.alu.add, int.alu.sub, int.alu.add_imm, int.alu.sub_imm, trap.core.add_ovf, trap.core.sub_ovf, trap.core.add_imm_ovf, trap.core.sub_imm_ovf]
     verified_hw: []
 
   m88k.inst.carry_ops:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3 (addu.co/.ci/.cio, subu.co/.ci/.cio)"
-    coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [int.alu.carry]
+    spec: "mc88100 Table 3-3 (addu/subu/add/sub .co/.ci/.cio)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [int.alu.carry, int.alu.carry_signed, trap.core.add_ci_ovf, trap.core.sub_ci_ovf]
     verified_hw: []
 
   m88k.inst.cmp:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3"
+    spec: "mc88100 Table 3-3 (cmp reg & imm16)"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.alu.cmp, int.alu.cmp_imm]
     verified_hw: []
 
-  # --- Logical ---
+  # --- Logical (Table 3-2) ---
   m88k.inst.logic:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3"
+    spec: "mc88100 Table 3-2 (and/or/xor reg & .c, and/and.u/mask/mask.u/xor/xor.u/or/or.u imm16)"
     coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [int.logic.and, int.logic.and_c, int.logic.or, int.logic.or_c, int.logic.xor, int.logic.xor_c, int.logic.mask_imm, int.logic.or_u_imm]
+    tests: [int.logic.and, int.logic.and_c, int.logic.or, int.logic.or_c, int.logic.xor, int.logic.xor_c, int.logic.imm]
     verified_hw: []
+    notes: "Verifies and/and.u preserve untouched halfword while mask/mask.u zero it."
 
-  # --- Multiply / Divide ---
+  # --- Multiply / Divide (Table 3-3) ---
   m88k.inst.mul:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3"
+    spec: "mc88100 Table 3-3 (mul/mulu reg & imm16)"
     coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [int.muldiv.mul]
+    tests: [int.muldiv.mul, int.muldiv.mul_imm]
     verified_hw: []
 
   m88k.inst.divu:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3"
+    spec: "mc88100 Table 3-3 (divu reg & imm16)"
     coverage: { normal: tested, edge: tested, trap: tested }
-    tests: [int.muldiv.divu, trap.core.divu_zero]
+    tests: [int.muldiv.divu, int.muldiv.divu_imm, trap.core.divu_zero]
     verified_hw: []
 
   m88k.inst.div:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3, mc88110 §3.3"
+    spec: "mc88100 Table 3-3, §6.8.3, mc88110 Table 3-3 (div reg & imm16)"
     coverage: { normal: tested, edge: partial, trap: tested }
-    tests: [int.muldiv.div, trap.core.div_zero]
+    tests: [int.muldiv.div, int.muldiv.div_imm, trap.core.div_zero]
     verified_hw: []
-    notes: "On real MC88100, negative operands raise vector 8; MC88110 supports signed division in hardware."
+    notes: "On real MC88100, negative operands raise vector 8 (tracked in gxemul X.19); MC88110 supports signed division in hardware."
 
   m88k.inst.88110_muldiv:
     kind: instruction
     variants: [88110]
     mode: user
-    spec: "mc88110 §3.3 (mulu.d, divu.d, muls)"
+    spec: "mc88110 Table 3-3 (mulu.d, divu.d, muls, signed div)"
     coverage: { normal: tested, edge: partial, trap: untested }
-    tests: [int.88110.mulu_d, int.88110.muls]
+    tests: [int.88110.mulu_d, int.88110.muls, int.88110.divu_d, int.88110.div_neg]
     verified_hw: []
     notes: "88110-only instructions; skipped on 88100. Verify on MVME197."
 
-  # --- Bitfield ---
+  # --- Bitfield (Table 3-5) ---
   m88k.inst.bitfield_imm:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3 (clr, set, ext, extu, mak, rot)"
+    spec: "mc88100 Table 3-5, §3.3.1 (clr, set, ext, extu, mak, rot incl. W5=0 32-bit shifts)"
     coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [int.bitfield.clr_imm, int.bitfield.set_imm, int.bitfield.ext_imm, int.bitfield.extu_imm, int.bitfield.mak_imm, int.bitfield.rot_imm]
+    tests: [int.bitfield.clr_imm, int.bitfield.set_imm, int.bitfield.ext_imm, int.bitfield.extu_imm, int.bitfield.mak_imm, int.bitfield.rot_imm, int.bitfield.w0_shift]
     verified_hw: []
 
   m88k.inst.bitfield_reg:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3"
+    spec: "mc88100 Table 3-5"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.bitfield.clr_reg, int.bitfield.set_reg, int.bitfield.ext_reg, int.bitfield.extu_reg, int.bitfield.mak_reg, int.bitfield.rot_reg]
     verified_hw: []
@@ -124,66 +125,75 @@ items:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3"
+    spec: "mc88100 Table 3-5"
     coverage: { normal: tested, edge: tested, trap: n/a }
     tests: [int.bitfield.ff1, int.bitfield.ff0]
     verified_hw: []
 
-  # --- Memory & Atomic ---
+  # --- Memory & Atomic (Table 3-6) ---
   m88k.inst.ld_st:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3"
+    spec: "mc88100 Table 3-6 (ld/st .b/.bu/.h/.hu/w/.d, imm/indexed/scaled, lda.*, misalign traps)"
     coverage: { normal: tested, edge: tested, trap: tested }
-    tests: [mem.loadstore.ld_b, mem.loadstore.ld_bu, mem.loadstore.ld_h, mem.loadstore.ld_hu, mem.loadstore.ld, mem.loadstore.ld_d, mem.loadstore.lda_scaled, trap.core.misalign_ld]
+    tests: [mem.loadstore.ld_b, mem.loadstore.ld_bu, mem.loadstore.ld_h, mem.loadstore.ld_hu, mem.loadstore.ld, mem.loadstore.ld_d, mem.loadstore.st_bh, mem.loadstore.indexed_scaled, mem.loadstore.lda_scaled, trap.core.misalign_ld, trap.core.misalign_ldh, trap.core.misalign_st, trap.core.misalign_ldd]
     verified_hw: []
 
   m88k.inst.xmem:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3"
-    coverage: { normal: tested, edge: partial, trap: untested }
-    tests: [mem.loadstore.xmem, mem.loadstore.xmem_bu]
+    spec: "mc88100 Table 3-6 (xmem, xmem.bu unscaled & scaled)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [mem.loadstore.xmem, mem.loadstore.xmem_bu, mem.loadstore.xmem_scaled]
     verified_hw: []
 
-  # --- Control flow ---
+  # --- Control flow & Traps (Table 3-7) ---
   m88k.inst.branches:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3 (br, bsr, bb0, bb1, bcnd, jmp, jsr, .n delay slots)"
+    spec: "mc88100 Table 3-7 (br, bsr, bb0, bb1, bcnd, jmp, jsr, .n delay slots taken & not-taken)"
     coverage: { normal: tested, edge: tested, trap: n/a }
-    tests: [flow.branch.bcnd, flow.branch.bb, flow.branch.delay_n]
+    tests: [flow.branch.bcnd, flow.branch.bb, flow.branch.delay_n, flow.branch.bsr_jsr_n]
     verified_hw: []
 
   m88k.inst.traps:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3 (tb0, tb1, tcnd, tbnd)"
-    coverage: { normal: tested, edge: partial, trap: tested }
-    tests: [trap.core.tbnd]
+    spec: "mc88100 Table 3-7 (tb0, tb1, tcnd, tbnd reg & imm — taken & not-taken)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [flow.branch.trap_notaken, trap.core.tbnd, trap.core.tbnd_reg, trap.core.tb0, trap.core.tb1, trap.core.tcnd]
     verified_hw: []
 
-  # --- Floating Point (SFU1) ---
+  # --- Floating Point (SFU1, Table 3-4) ---
   m88k.inst.fp_arith:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3 (fadd, fsub, fmul, fdiv)"
-    coverage: { normal: tested, edge: partial, trap: untested }
-    tests: [fp.ieee.fadd_s, fp.ieee.fsub_s, fp.ieee.fmul_s, fp.ieee.fdiv_s, fp.ieee.fadd_d, fp.ieee.fsub_d, fp.ieee.fmul_d, fp.ieee.fdiv_d]
+    spec: "mc88100 Table 3-4 (fadd, fsub, fmul, fdiv pure & mixed single/double)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [fp.ieee.fadd_s, fp.ieee.fsub_s, fp.ieee.fmul_s, fp.ieee.fdiv_s, fp.ieee.fadd_d, fp.ieee.fsub_d, fp.ieee.fmul_d, fp.ieee.fdiv_d, fp.ieee.mixed]
     verified_hw: []
 
   m88k.inst.fp_cmp_cvt:
     kind: instruction
     variants: [88100, 88110]
     mode: user
-    spec: "mc88100 §3.3 (fcmp, flt, int, nint, trnc)"
-    coverage: { normal: tested, edge: partial, trap: untested }
-    tests: [fp.ieee.fcmp, fp.ieee.flt, fp.ieee.trnc]
+    spec: "mc88100 Table 3-4 (fcmp .sss/.sdd + interval bits ou/ib/in/ob, flt.ss/.ds, int, nint, trnc)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [fp.ieee.fcmp, fp.ieee.fcmp_s, fp.ieee.fcmp_interval, fp.ieee.flt, fp.ieee.int, fp.ieee.nint, fp.ieee.trnc]
+    verified_hw: []
+
+  m88k.inst.fp_ctrl:
+    kind: instruction
+    variants: [88100, 88110]
+    mode: user
+    spec: "mc88100 Table 3-4, §6.8.1 (fldcr, fstcr, fxcr on FPSR fcr62 & FPCR fcr63 RM 0..3)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.ieee.fpcr, fp.ieee.rm_arith]
     verified_hw: []
 
   # --- 88110 Extensions (deferred to v2) ---
@@ -191,7 +201,7 @@ items:
     kind: instruction
     variants: [88110]
     mode: user
-    spec: "mc88110 §3.3 (x0-x31 extended precision FP, fsqrt)"
+    spec: "mc88110 Table 3-5 (x0-x31 extended precision FP, fcvt, fcmpu, fsqrt, mov r<->x)"
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []
@@ -200,7 +210,7 @@ items:
     kind: instruction
     variants: [88110]
     mode: user
-    spec: "mc88110 §3.3 (padd, psub, pcmp, pmul, ppack, punpk, prot)"
+    spec: "mc88110 Table 3-6 (padd, padds, psub, psubs, pcmp, pmul, ppack, punpk, prot)"
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []
@@ -224,6 +234,24 @@ items:
     tests: [trap.core.unimp]
     verified_hw: []
 
+  m88k.behav.fp_r0_dest_trap:
+    kind: behavior
+    variants: [88100]
+    mode: priv
+    spec: "mc88100 Table 3-4 Note (rD=r0 on FP arithmetic raises vector 114)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  m88k.behav.div_neg_88100:
+    kind: behavior
+    variants: [88100]
+    mode: priv
+    spec: "mc88100 §6.8.3 (negative operand on div raises vector 8 on MC88100; tracked in gxemul X.19)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
   m88k.behav.delay_slot_trap:
     kind: behavior
     variants: [88100, 88110]
@@ -241,6 +269,16 @@ items:
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []
+
+  m88k.behav.priv_sfd1_traps:
+    kind: behavior
+    variants: [88100, 88110]
+    mode: priv
+    spec: "mc88100 §6.4 (PSR.SFD1=1 SFU1 disabled vec 114; user-mode privilege violation vec 6)"
+    coverage: { normal: tested, edge: partial, trap: tested }
+    tests: [trap.core.sfd1_disabled]
+    verified_hw: []
+    notes: "Tests PSR.SFD1=1 SFU1 disabled exception (vec 114); user-mode privilege violation (vec 6) deferred to CMMU-aware test."
 
   m88k.behav.cmmu_batc_patc:
     kind: behavior

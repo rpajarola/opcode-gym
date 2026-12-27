@@ -23,7 +23,9 @@ if REPO_ROOT not in sys.path:
 from gen.corpus import MASK32, MASK64, f32_bits, f64_bits, int32_values, sext
 from gen.fpmodel import (
     RND_CHOPPED,
+    RND_MINUS,
     RND_NORMAL,
+    RND_PLUS,
     alpha_cvttq,
     ieee_arith_alpha,
     ieee_t_decode,
@@ -46,6 +48,7 @@ OG_TRAP_NONE = 0
 OG_TRAP_ARITH = 1
 OG_TRAP_ILLEGAL = 2
 OG_TRAP_UNALIGN = 3
+OG_TRAP_OTHER = 7
 
 
 def _encode_one(insn: str) -> int:
@@ -155,14 +158,15 @@ def _f64_arith(op: str, a_u64: int, b_u64: int) -> int:
     return ieee_arith_alpha(op, False, a_u64, b_u64, RND_NORMAL)
 
 
-def _m88k_fcmp_bits(a_u64: int, b_u64: int) -> int:
+def _m88k_fcmp_bits(a_u64: int, b_u64: int, include_interval: bool = False) -> int:
     va, _ = ieee_t_decode(a_u64)
     vb, _ = ieee_t_decode(b_u64)
-    res = 1 << 0  # nc (not comparable = 0 -> cp = 1? Wait: bit 0=nc, bit 1=cp)
-    # MC88100 UM §3.3 fcmp: bit 0 = nc, bit 1 = cp, bit 2 = eq, bit 3 = ne,
-    # bit 4 = gt, bit 5 = le, bit 6 = lt, bit 7 = ge, bit 8 = ou (out of range),
-    # bit 9 = ib (in bounds), bit 10 = in (in range), bit 11 = ob (out of bounds)
-    # Check basic ordered bits (cp=bit1, eq=bit2, ne=bit3, gt=bit4, le=bit5, lt=bit6, ge=bit7)
+    # MC88100 UM p. 3-51 fcmp:
+    #   bit 0 = nc, bit 1 = cp, bit 2 = eq, bit 3 = ne,
+    #   bit 4 = gt, bit 5 = le, bit 6 = lt, bit 7 = ge,
+    #   bit 8 = ou (rS1 < 0 || rS1 > rS2), bit 9 = ib (0 <= rS1 <= rS2),
+    #   bit 10 = in (0 < rS1 < rS2), bit 11 = ob (rS1 <= 0 || rS1 >= rS2)
+    #   (bits 8..11 are all 0 if rS2 < 0)
     res = 1 << 1  # cp (comparable)
     if va == vb:
         res |= 1 << 2
@@ -176,7 +180,33 @@ def _m88k_fcmp_bits(a_u64: int, b_u64: int) -> int:
         res |= 1 << 6
     if va >= vb:
         res |= 1 << 7
+    if include_interval and vb >= 0:
+        if va < 0 or va > vb:
+            res |= 1 << 8   # ou
+        if 0 <= va <= vb:
+            res |= 1 << 9   # ib
+        if 0 < va < vb:
+            res |= 1 << 10  # in
+        if va <= 0 or va >= vb:
+            res |= 1 << 11  # ob
     return res
+
+
+def _f32_to_f64_bits(u32: int) -> int:
+    f = struct.unpack(">f", struct.pack(">I", u32 & MASK32))[0]
+    return f64_bits(f)
+
+
+def _f64_to_f32_bits(u64: int) -> int:
+    f = struct.unpack("<d", struct.pack("<Q", u64 & MASK64))[0]
+    return f32_bits(f)
+
+
+def _f_mixed_arith(op: str, td: str, t1: str, t2: str, a_bits: int, b_bits: int) -> int:
+    a64 = _f32_to_f64_bits(a_bits) if t1 == "s" else a_bits
+    b64 = _f32_to_f64_bits(b_bits) if t2 == "s" else b_bits
+    res64 = ieee_arith_alpha(op, td == "s", a64, b64, RND_NORMAL)
+    return _f64_to_f32_bits(res64) if td == "s" else res64
 
 
 def _case(
@@ -429,11 +459,13 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
             alu_cases.append(_case(tname, f"int.alu.{mnem}.{n}", spec, op, in0=a, in1=b, exp0=sem(a, b)))
             n += 1
 
-    # Immediate forms: addu, subu, cmp
-    for mnem, spec, imm, sem in [
-        ("addu", "m88k.inst.addu_subu", 0x1234, lambda a: (a + 0x1234) & MASK32),
-        ("subu", "m88k.inst.addu_subu", 0x1234, lambda a: (a - 0x1234) & MASK32),
-        ("cmp",  "m88k.inst.cmp",       0x1234, lambda a: _m88k_cmp(a, 0x1234)),
+    # Immediate forms: addu, subu, add, sub, cmp (unsigned 16-bit IMM16)
+    for mnem, spec, imm, sem, ovf in [
+        ("addu", "m88k.inst.addu_subu", 0x1234, lambda a: (a + 0x1234) & MASK32, None),
+        ("subu", "m88k.inst.addu_subu", 0x1234, lambda a: (a - 0x1234) & MASK32, None),
+        ("add",  "m88k.inst.add_sub",   0x1234, lambda a: (a + 0x1234) & MASK32, lambda a: _ovf_add32(a, 0x1234)),
+        ("sub",  "m88k.inst.add_sub",   0x1234, lambda a: (a - 0x1234) & MASK32, lambda a: _ovf_sub32(a, 0x1234)),
+        ("cmp",  "m88k.inst.cmp",       0x1234, lambda a: _m88k_cmp(a, 0x1234),  None),
     ]:
         tname = f"thk_imm_{mnem}"
         ins = f"{mnem} r5, r3, {imm}"
@@ -445,10 +477,14 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
             "\tst\tr5, r2, 28",
             "\tjmp\tr1",
         ])
-        for idx, a in enumerate([0, 0x1234, 0x1233, 0x1235, 0x80000000, 0xffffffff]):
-            alu_cases.append(_case(tname, f"int.alu.{mnem}_imm.{idx}", spec, op, in0=a, in1=imm, exp0=sem(a)))
+        n = 0
+        for a in [0, 0x1234, 0x1233, 0x1235, 0x7fffe000, 0x80002000, 0x80000000, 0xffffffff]:
+            if ovf and ovf(a):
+                continue
+            alu_cases.append(_case(tname, f"int.alu.{mnem}_imm.{n}", spec, op, in0=a, in1=imm, exp0=sem(a)))
+            n += 1
 
-    # 64-bit carry propagation via addu.co / addu.ci and subu.co / subu.ci
+    # 64-bit carry propagation via addu.co / addu.ci / addu.cio and subu.co / subu.ci / subu.cio
     sb.add_thunk("thk_carry_add64", [
         "\tld\tr3, r2, 0",
         "\tld\tr4, r2, 4",
@@ -471,6 +507,64 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
         "\tst\tr8, r2, 28",
         "\tjmp\tr1",
     ])
+    # Chained .cio: (in0_lo + in1_lo) -> C -> (in0_hi + in1_hi + C) via .cio -> C -> (in2_lo + 0 + C) via .ci
+    sb.add_thunk("thk_carry_addu_cio", [
+        "\tld\tr3, r2, 0",
+        "\tld\tr4, r2, 4",
+        "\tld\tr5, r2, 8",
+        "\tld\tr6, r2, 12",
+        "\tld\tr9, r2, 20",
+        "\taddu.co\tr8, r4, r6",
+        "\taddu.cio\tr7, r3, r5",
+        "\taddu.ci\tr10, r9, r0",
+        "\txor\tr7, r7, r10",
+        "\tst\tr7, r2, 24",
+        "\tst\tr8, r2, 28",
+        "\tjmp\tr1",
+    ])
+    sb.add_thunk("thk_carry_subu_cio", [
+        "\tld\tr3, r2, 0",
+        "\tld\tr4, r2, 4",
+        "\tld\tr5, r2, 8",
+        "\tld\tr6, r2, 12",
+        "\tld\tr9, r2, 20",
+        "\tsubu.co\tr8, r4, r6",
+        "\tsubu.cio\tr7, r3, r5",
+        "\tsubu.ci\tr10, r9, r0",
+        "\txor\tr7, r7, r10",
+        "\tst\tr7, r2, 24",
+        "\tst\tr8, r2, 28",
+        "\tjmp\tr1",
+    ])
+    # Signed carry ops: add.co -> add.cio -> add.ci and sub.co -> sub.cio -> sub.ci (non-overflowing)
+    sb.add_thunk("thk_carry_add_signed", [
+        "\tld\tr3, r2, 0",
+        "\tld\tr4, r2, 4",
+        "\tld\tr5, r2, 8",
+        "\tld\tr6, r2, 12",
+        "\tld\tr9, r2, 20",
+        "\tadd.co\tr8, r4, r6",
+        "\tadd.cio\tr7, r3, r5",
+        "\tadd.ci\tr10, r9, r0",
+        "\txor\tr7, r7, r10",
+        "\tst\tr7, r2, 24",
+        "\tst\tr8, r2, 28",
+        "\tjmp\tr1",
+    ])
+    sb.add_thunk("thk_carry_sub_signed", [
+        "\tld\tr3, r2, 0",
+        "\tld\tr4, r2, 4",
+        "\tld\tr5, r2, 8",
+        "\tld\tr6, r2, 12",
+        "\tld\tr9, r2, 20",
+        "\tsub.co\tr8, r4, r6",
+        "\tsub.cio\tr7, r3, r5",
+        "\tsub.ci\tr10, r9, r0",
+        "\txor\tr7, r7, r10",
+        "\tst\tr7, r2, 24",
+        "\tst\tr8, r2, 28",
+        "\tjmp\tr1",
+    ])
     for idx, (a, b) in enumerate([
         (0x00000001ffffffff, 0x0000000000000001),
         (0xffffffffffffffff, 0x0000000000000001),
@@ -480,6 +574,33 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
                                _encode_one("addu.co r8, r4, r6"), in0=a, in1=b, exp0=(a + b) & MASK64))
         alu_cases.append(_case("thk_carry_sub64", f"int.alu.carry.sub.{idx}", "m88k.inst.carry_ops",
                                _encode_one("subu.co r8, r4, r6"), in0=a, in1=b, exp0=(a - b) & MASK64))
+    # addu.cio / subu.cio carry-through-all-1s/0s (word2 = 0x100)
+    # 0xffffffff_ffffffff + 0x00000000_00000001 -> r8=0, C=1; r7=0, C=1; r10=0x101 -> hi=0x101, lo=0
+    alu_cases.append(_case("thk_carry_addu_cio", "int.alu.carry.addu_cio.0", "m88k.inst.carry_ops",
+                           _encode_one("addu.cio r7, r3, r5"),
+                           in0=0xffffffffffffffff, in1=0x0000000000000001, in2=0x100,
+                           exp0=0x0000010100000000))
+    # 0x00000000_00000000 - 0x00000000_00000001 -> r8=0xffffffff, C=0; r7=0xffffffff, C=0; r10=0x0ff -> hi=0xffffffff^0xff=0xffffff00, lo=0xffffffff
+    alu_cases.append(_case("thk_carry_subu_cio", "int.alu.carry.subu_cio.0", "m88k.inst.carry_ops",
+                           _encode_one("subu.cio r7, r3, r5"),
+                           in0=0x0000000000000000, in1=0x0000000000000001, in2=0x100,
+                           exp0=0xffffff00ffffffff))
+    # Signed carry chain:
+    # add.co: -1 + 2 = +1 (C=1, no signed ovf); add.cio: -1 + 0 + C(1) = 0 (C=1, no signed ovf); add.ci: 0x100 + 0 + C(1) = 0x101
+    alu_cases.append(_case("thk_carry_add_signed", "int.alu.carry_signed.add.0", "m88k.inst.carry_ops",
+                           _encode_one("add.cio r7, r3, r5"),
+                           in0=0xffffffffffffffff, in1=0x0000000000000002, in2=0x100,
+                           exp0=0x0000010100000001))
+    # sub.co: 1 - 2 = -1 (borrow -> C=0, no signed ovf); sub.cio: 0 - 0 - 1 = -1 (C=0); sub.ci: 0x100 - 0 - 1 = 0xff -> hi=-1^0xff=0xffffff00, lo=0xffffffff
+    alu_cases.append(_case("thk_carry_sub_signed", "int.alu.carry_signed.sub.0", "m88k.inst.carry_ops",
+                           _encode_one("sub.cio r7, r3, r5"),
+                           in0=0x0000000000000001, in1=0x0000000000000002, in2=0x100,
+                           exp0=0xffffff00ffffffff))
+    # sub.co no borrow: 5 - 2 = 3 (C=1); sub.cio: 10 - 3 - 0 = 7 (C=1); sub.ci: 0x100 - 0 - 0 = 0x100 -> hi=7^0x100=0x107, lo=3
+    alu_cases.append(_case("thk_carry_sub_signed", "int.alu.carry_signed.sub.1", "m88k.inst.carry_ops",
+                           _encode_one("sub.cio r7, r3, r5"),
+                           in0=0x0000000a00000005, in1=0x0000000300000002, in2=0x100,
+                           exp0=0x0000010700000003))
     sb.add_group("int.alu", CAP_M88K_BASE, 0, 0, alu_cases)
 
     # 2. Logical ops
@@ -500,20 +621,28 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
             logic_cases.append(_case(tname, f"int.logic.{_san(mnem)}.{idx}", "m88k.inst.logic",
                                      op, in0=a, in1=b, exp0=sem(a, b) & MASK32))
 
-    # Immediate mask / or.u
-    sb.add_thunk("thk_mask_imm", [
-        "\tld\tr3, r2, 4", "\tmask\tr5, r3, 0x0ff0", "\tst\tr0, r2, 24", "\tst\tr5, r2, 28", "\tjmp\tr1",
-    ])
-    sb.add_thunk("thk_or_u_imm", [
-        "\tld\tr3, r2, 4", "\tor.u\tr5, r3, 0xabcd", "\tst\tr0, r2, 24", "\tst\tr5, r2, 28", "\tjmp\tr1",
-    ])
-    logic_cases.append(_case("thk_mask_imm", "int.logic.mask_imm.0", "m88k.inst.logic",
-                             _encode_one("mask r5, r3, 0x0ff0"), in0=0x12345678, exp0=0x00000670))
-    logic_cases.append(_case("thk_or_u_imm", "int.logic.or_u_imm.0", "m88k.inst.logic",
-                             _encode_one("or.u r5, r3, 0xabcd"), in0=0x00001234, exp0=0xabcd1234))
+    # All 8 logical immediate forms (Table 3-2):
+    # and/and.u fill untouched halfword with 1s (preserve); mask/mask.u fill with 0s (clear).
+    for idx, (mnem, imm, src, exp) in enumerate([
+        ("and",    0x0ff0, 0x12345678, 0x12340670),
+        ("and.u",  0x0ff0, 0x12345678, 0x02305678),
+        ("mask",   0x0ff0, 0x12345678, 0x00000670),
+        ("mask.u", 0x0ff0, 0x12345678, 0x02300000),
+        ("xor",    0x0ff0, 0x12345678, 0x12345988),
+        ("xor.u",  0x0ff0, 0x12345678, 0x1dc45678),
+        ("or",     0x0ff0, 0x12345678, 0x12345ff8),
+        ("or.u",   0xabcd, 0x00001234, 0xabcd1234),
+    ]):
+        tname = f"thk_limm_{_san(mnem)}"
+        ins = f"{mnem} r5, r3, 0x{imm:04x}"
+        sb.add_thunk(tname, [
+            "\tld\tr3, r2, 4", f"\t{ins}", "\tst\tr0, r2, 24", "\tst\tr5, r2, 28", "\tjmp\tr1",
+        ])
+        logic_cases.append(_case(tname, f"int.logic.imm.{_san(mnem)}", "m88k.inst.logic",
+                                 _encode_one(ins), in0=src, in1=imm, exp0=exp))
     sb.add_group("int.logic", CAP_M88K_BASE, 0, 0, logic_cases)
 
-    # 3. Multiply & Divide (non-trapping positive/unsigned)
+    # 3. Multiply & Divide (non-trapping positive/unsigned, reg & imm16)
     md_cases = []
     t_mul, op_mul = add_bin32_thunk("mul")
     t_divu, op_divu = add_bin32_thunk("divu")
@@ -524,15 +653,33 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
     ]):
         md_cases.append(_case(t_mul, f"int.muldiv.mul.{idx}", "m88k.inst.mul",
                               op_mul, in0=a, in1=b, exp0=(a * b) & MASK32))
+    sb.add_thunk("thk_mul_imm", [
+        "\tld\tr3, r2, 4", "\tmul\tr5, r3, 0x1234", "\tst\tr0, r2, 24", "\tst\tr5, r2, 28", "\tjmp\tr1",
+    ])
+    for idx, a in enumerate([0, 1, 7, 0x10000, 0xffffffff]):
+        md_cases.append(_case("thk_mul_imm", f"int.muldiv.mul_imm.{idx}", "m88k.inst.mul",
+                              _encode_one("mul r5, r3, 0x1234"), in0=a, in1=0x1234, exp0=(a * 0x1234) & MASK32))
     for idx, (a, b) in enumerate([
         (0, 1), (100, 7), (0xffffffff, 2), (0x80000000, 0x10000), (0xffffffff, 0xffffffff),
     ]):
         md_cases.append(_case(t_divu, f"int.muldiv.divu.{idx}", "m88k.inst.divu",
                               op_divu, in0=a, in1=b, exp0=(a // b) & MASK32))
+    sb.add_thunk("thk_divu_imm", [
+        "\tld\tr3, r2, 4", "\tdivu\tr5, r3, 7", "\tst\tr0, r2, 24", "\tst\tr5, r2, 28", "\tjmp\tr1",
+    ])
+    for idx, a in enumerate([0, 7, 100, 0x80000000, 0xffffffff]):
+        md_cases.append(_case("thk_divu_imm", f"int.muldiv.divu_imm.{idx}", "m88k.inst.divu",
+                              _encode_one("divu r5, r3, 7"), in0=a, in1=7, exp0=(a // 7) & MASK32))
     # Positive signed div (valid on both 88100 and 88110!)
     for idx, (a, b) in enumerate([(0, 1), (100, 7), (0x7fffffff, 3), (42, 42)]):
         md_cases.append(_case(t_div, f"int.muldiv.div.{idx}", "m88k.inst.div",
                               op_div, in0=a, in1=b, exp0=(a // b) & MASK32))
+    sb.add_thunk("thk_div_imm", [
+        "\tld\tr3, r2, 4", "\tdiv\tr5, r3, 7", "\tst\tr0, r2, 24", "\tst\tr5, r2, 28", "\tjmp\tr1",
+    ])
+    for idx, a in enumerate([0, 7, 100, 0x7fffffff]):
+        md_cases.append(_case("thk_div_imm", f"int.muldiv.div_imm.{idx}", "m88k.inst.div",
+                              _encode_one("div r5, r3, 7"), in0=a, in1=7, exp0=(a // 7) & MASK32))
     sb.add_group("int.muldiv", CAP_M88K_BASE | CAP_M88K_FPU, 0, 0, md_cases)
 
     # 4. Bitfields (immediate & register) + ff1/ff0
@@ -553,6 +700,24 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
         ])
         for idx, a in enumerate([0, 0xffffffff, 0x0189abcd, 0xf0f055aa]):
             bf_cases.append(_case(tname, f"int.bitfield.{mnem}_imm.{idx}", "m88k.inst.bitfield_imm",
+                                  op, in0=a, exp0=fn(a)))
+
+    # W5 = 0 special forms (MC88100 §3.3.1: 32-bit ASR/LSR/LSL/clr/set)
+    for mnem, o, fn, samples in [
+        ("ext",  4, lambda s: _bf_ext(s, 0, 4),  [0x80000010, 0x70000010, 0xffffffff]),
+        ("extu", 4, lambda s: _bf_extu(s, 0, 4), [0x80000010, 0xffffffff]),
+        ("mak",  4, lambda s: _bf_mak(s, 0, 4),  [0x12345678, 0xffffffff]),
+        ("clr",  8, lambda s: _bf_clr(s, 0, 8),  [0x12345678, 0xffffffff]),
+        ("set",  8, lambda s: _bf_set(s, 0, 8),  [0x00000078, 0x00000000]),
+    ]:
+        tname = f"thk_bfw0_{mnem}"
+        ins = f"{mnem} r5, r3, 0<{o}>"
+        op = _encode_one(ins)
+        sb.add_thunk(tname, [
+            "\tld\tr3, r2, 4", f"\t{ins}", "\tst\tr0, r2, 24", "\tst\tr5, r2, 28", "\tjmp\tr1",
+        ])
+        for idx, a in enumerate(samples):
+            bf_cases.append(_case(tname, f"int.bitfield.w0_shift.{mnem}.{idx}", "m88k.inst.bitfield_imm",
                                   op, in0=a, exp0=fn(a)))
 
     # Register bitfields: s2 encodes w5 in bits 9:5, o5 in bits 4:0
@@ -621,6 +786,62 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
     mem_cases.append(_case("thk_mem_ld_d", "mem.loadstore.ld_d.0", "m88k.inst.ld_st",
                            _encode_one("ld.d r6, r3, 16"), in0=0x0123456789abcdef, exp0=0x0123456789abcdef))
 
+    # st.b / st.h into a word (big-endian)
+    sb.add_thunk("thk_mem_st_bh", [
+        "\tld\tr3, r2, 44",
+        "\tst\tr0, r3, 64",
+        "\tor\tr4, r0, 0xaa",
+        "\tst.b\tr4, r3, 64",
+        "\tor\tr4, r0, 0xbb",
+        "\tst.b\tr4, r3, 65",
+        "\tor\tr4, r0, 0xccdd",
+        "\tst.h\tr4, r3, 66",
+        "\tld\tr5, r3, 64",
+        "\tst\tr0, r2, 24",
+        "\tst\tr5, r2, 28",
+        "\tjmp\tr1",
+    ])
+    mem_cases.append(_case("thk_mem_st_bh", "mem.loadstore.st_bh.0", "m88k.inst.ld_st",
+                           _encode_one("st.h r4, r3, 66"), exp0=0xaabbccdd))
+
+    # Indexed unscaled & scaled load/store + lda.b / lda.h / lda.d
+    sb.add_thunk("thk_mem_idx_rw", [
+        "\tld\tr3, r2, 44",
+        "\tld\tr4, r2, 4",
+        "\tor\tr6, r0, 72",
+        "\tst\tr4, r3, r6",            # unscaled st at +72
+        "\tld\tr5, r3, r6",            # unscaled ld at +72
+        "\tor\tr7, r0, 20",            # scaled word index 20 -> +80
+        "\tst\tr5, r3[r7]",            # scaled st at +80
+        "\tld\tr8, r3[r7]",            # scaled ld at +80
+        "\tor\tr9, r0, 41",            # scaled halfword index 41 -> +82 (lo half of +80)
+        "\tld.hu\tr10, r3[r9]",
+        "\txor\tr8, r8, r10",
+        "\tst\tr0, r2, 24",
+        "\tst\tr8, r2, 28",
+        "\tjmp\tr1",
+    ])
+    mem_cases.append(_case("thk_mem_idx_rw", "mem.loadstore.indexed_scaled.rw", "m88k.inst.ld_st",
+                           _encode_one("ld r8, r3[r7]"), in0=0x12345678, exp0=0x12345678 ^ 0x5678))
+
+    for mnem, scale, cid in [
+        ("lda.b", 1, "mem.loadstore.indexed_scaled.lda_b"),
+        ("lda.h", 2, "mem.loadstore.indexed_scaled.lda_h"),
+        ("lda.d", 8, "mem.loadstore.indexed_scaled.lda_d"),
+    ]:
+        tname = f"thk_mem_{_san(mnem)}"
+        ins = f"{mnem} r5, r3[r4]"
+        sb.add_thunk(tname, [
+            "\tld\tr3, r2, 4",
+            "\tld\tr4, r2, 12",
+            f"\t{ins}",
+            "\tst\tr0, r2, 24",
+            "\tst\tr5, r2, 28",
+            "\tjmp\tr1",
+        ])
+        mem_cases.append(_case(tname, cid, "m88k.inst.ld_st",
+                               _encode_one(ins), in0=0x1000, in1=7, exp0=0x1000 + 7 * scale))
+
     sb.add_thunk("thk_mem_lda_scaled", [
         "\tld\tr3, r2, 4",
         "\tld\tr4, r2, 12",
@@ -661,6 +882,21 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
     ])
     mem_cases.append(_case("thk_mem_xmem_bu", "mem.loadstore.xmem_bu.0", "m88k.inst.xmem",
                            _encode_one("xmem.bu r5, r3, r6"), in0=0x11883344, in1=0x000000fe, exp0=0x0000008811fe3344))
+
+    sb.add_thunk("thk_mem_xmem_scaled", [
+        "\tld\tr3, r2, 44",
+        "\tld\tr4, r2, 4",
+        "\tld\tr5, r2, 12",
+        "\tst\tr4, r3, 48",
+        "\tor\tr6, r0, 12",           # 12 * 4 = 48
+        "\txmem\tr5, r3[r6]",         # scaled word xmem
+        "\tld\tr7, r3, 48",
+        "\tst\tr5, r2, 24",
+        "\tst\tr7, r2, 28",
+        "\tjmp\tr1",
+    ])
+    mem_cases.append(_case("thk_mem_xmem_scaled", "mem.loadstore.xmem_scaled.0", "m88k.inst.xmem",
+                           _encode_one("xmem r5, r3[r6]"), in0=0xdeadbeef, in1=0xcafebabe, exp0=0xdeadbeefcafebabe))
     sb.add_group("mem.loadstore", CAP_M88K_BASE, 0, 0, mem_cases)
 
     # 6. Branches & .n delay slots
@@ -701,7 +937,7 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
     br_cases.append(_case("thk_bb", "flow.branch.bb.1", "m88k.inst.branches",
                           _encode_one("bb1 7, r3, ."), in0=0x00000000, exp0=1))
 
-    # Delay slot (.n): verify delay-slot instruction executes when branch is taken
+    # Delay slot (.n): executes whether branch is taken OR not taken (MC88100 §3.3.2)
     sb.add_thunk("thk_delay_n", [
         "\tor\tr5, r0, 10",
         "\tbr.n\t1f",
@@ -713,6 +949,75 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
     ])
     br_cases.append(_case("thk_delay_n", "flow.branch.delay_n.0", "m88k.inst.branches",
                           _encode_one("br.n ."), exp0=17))
+
+    sb.add_thunk("thk_delay_n_notaken", [
+        "\tld\tr3, r2, 4",            # r3 = 1 -> eq0 is FALSE (not taken)
+        "\tor\tr5, r0, 10",
+        "\tbcnd.n\teq0, r3, 1f",
+        "\taddu\tr5, r5, 7",          # delay slot MUST still run -> 17
+        "\taddu\tr5, r5, 100",        # fall-through runs -> 117
+        "1:\tbb1.n\t1, r3, 2f",       # bit 1 of 1 is 0 -> NOT taken
+        "\taddu\tr5, r5, 3",          # delay slot runs -> 120
+        "\tbb0.n\t1, r3, 2f",         # bit 1 of 1 is 0 -> TAKEN
+        "\taddu\tr5, r5, 5",          # delay slot runs -> 125
+        "\taddu\tr5, r5, 1000",       # skipped!
+        "2:\tst\tr0, r2, 24",
+        "\tst\tr5, r2, 28",
+        "\tjmp\tr1",
+    ])
+    br_cases.append(_case("thk_delay_n_notaken", "flow.branch.delay_n.1", "m88k.inst.branches",
+                          _encode_one("bcnd.n eq0, r3, ."), in0=1, exp0=125))
+
+    # bsr (r1=PC+4), bsr.n (r1=PC+8), jsr (r1=PC+4), jsr.n (r1=PC+8), jmp.n
+    sb.add_thunk("thk_bsr_jsr_n", [
+        "\tmov\tr10, r1",             # save caller return address
+        "\tor\tr5, r0, 0",
+        "\tbsr\t1f",
+        "1:\tmov\tr6, r1",            # r6 = 1:
+        "\tbsr.n\t2f",                # +4: r1 = 3: (+12)
+        "\taddu\tr5, r5, 1",          # +8: delay slot runs! (r5 = 1)
+        "3:\taddu\tr5, r5, 1000",     # +12: skipped
+        "2:\tsubu\tr7, r1, r6",       # r7 = 12
+        "\taddu\tr5, r5, r7",         # r5 = 13
+        "\tbsr\t4f",                  # r1 = 4:
+        "4:\taddu\tr8, r1, 16",       # +0:  r8 = 5: (+16)
+        "\tjsr\tr8",                  # +4:  r1 = +8, jump to 5:
+        "\taddu\tr5, r5, 2000",       # +8:  skipped (not .n)
+        "\tbr\t6f",                   # +12: skipped
+        "5:\taddu\tr9, r1, 24",       # +16: r9 = 6: (+32 = +8 + 24)
+        "\tjmp.n\tr9",                # +20: jump to 6: with delay slot
+        "\taddu\tr5, r5, 2",          # +24: delay slot runs! (r5 = 15)
+        "\taddu\tr5, r5, 4000",       # +28: skipped
+        "6:\taddu\tr8, r1, 40",       # +32: r8 = 7: (+48 = +8 + 40)
+        "\tjsr.n\tr8",                # +36: r1 = 8: (+44), jump to 7:
+        "\taddu\tr5, r5, 4",          # +40: delay slot runs! (r5 = 19)
+        "8:\taddu\tr5, r5, 8000",     # +44: skipped; r1 == 8:
+        "7:\tsubu\tr9, r1, r8",       # +48: r1 - r8 = 44 - 48 = -4
+        "\taddu\tr5, r5, r9",         # r5 = 19 - 4 = 15
+        "\tst\tr0, r2, 24",
+        "\tst\tr5, r2, 28",
+        "\tjmp\tr10",
+    ])
+    br_cases.append(_case("thk_bsr_jsr_n", "flow.branch.bsr_jsr_n.0", "m88k.inst.branches",
+                          _encode_one("bsr.n ."), exp0=15))
+
+    # Trap instructions with FALSE conditions (must NOT trap!)
+    sb.add_thunk("thk_trap_notaken", [
+        "\tor\tr3, r0, 1",            # bit 0 = 1, nonzero
+        "\tor\tr4, r0, 0",            # bit 0 = 0
+        "\tor\tr5, r0, 10",
+        "\ttb0\t0, r3, 128",          # bit 0 is 1 -> no trap
+        "\ttb1\t0, r4, 129",          # bit 0 is 0 -> no trap
+        "\ttcnd\teq0, r3, 130",       # r3 != 0 -> no trap
+        "\ttbnd\tr5, 10",             # 10 <= 10 (inclusive) -> no trap
+        "\ttbnd\tr5, r5",             # 10 <= 10 (reg) -> no trap
+        "\tor\tr6, r0, 0x5a5a",
+        "\tst\tr0, r2, 24",
+        "\tst\tr6, r2, 28",
+        "\tjmp\tr1",
+    ])
+    br_cases.append(_case("thk_trap_notaken", "flow.branch.trap_notaken.0", "m88k.inst.traps",
+                          _encode_one("tcnd eq0, r3, 130"), exp0=0x5a5a))
     sb.add_group("flow.branch", CAP_M88K_BASE, 0, 0, br_cases)
 
     # 7. Arch edge cases (r0 zero sink + carry-out side-effect when rD == r0)
@@ -778,6 +1083,50 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
             fp_cases.append(_case(tname, f"fp.ieee.{opname}_d.{idx}", "m88k.inst.fp_arith",
                                   op, in0=a, in1=b, exp0=_f64_arith(opname[1:], a, b)))
 
+    # Mixed-precision SFU1 arithmetic (Table 3-4: .dss, .sdd, .dsd, .dds)
+    sb.add_thunk("thk_fp_fadd_dss", [
+        "\tld\tr4, r2, 4", "\tld\tr6, r2, 12",
+        "\tfadd.dss\tr8, r4, r6",
+        "\tst\tr8, r2, 24", "\tst\tr9, r2, 28", "\tjmp\tr1",
+    ])
+    fp_cases.append(_case("thk_fp_fadd_dss", "fp.ieee.mixed.fadd_dss", "m88k.inst.fp_arith",
+                          _encode_one("fadd.dss r8, r4, r6"),
+                          in0=f32_bits(1.5), in1=f32_bits(2.25),
+                          exp0=_f_mixed_arith("add", "d", "s", "s", f32_bits(1.5), f32_bits(2.25))))
+
+    sb.add_thunk("thk_fp_fsub_sdd", [
+        "\tld\tr4, r2, 0", "\tld\tr5, r2, 4",
+        "\tld\tr6, r2, 8", "\tld\tr7, r2, 12",
+        "\tfsub.sdd\tr8, r4, r6",
+        "\tst\tr0, r2, 24", "\tst\tr8, r2, 28", "\tjmp\tr1",
+    ])
+    fp_cases.append(_case("thk_fp_fsub_sdd", "fp.ieee.mixed.fsub_sdd", "m88k.inst.fp_arith",
+                          _encode_one("fsub.sdd r8, r4, r6"),
+                          in0=f64_bits(10.5), in1=f64_bits(3.25),
+                          exp0=_f_mixed_arith("sub", "s", "d", "d", f64_bits(10.5), f64_bits(3.25))))
+
+    sb.add_thunk("thk_fp_fmul_dsd", [
+        "\tld\tr4, r2, 4",
+        "\tld\tr6, r2, 8", "\tld\tr7, r2, 12",
+        "\tfmul.dsd\tr8, r4, r6",
+        "\tst\tr8, r2, 24", "\tst\tr9, r2, 28", "\tjmp\tr1",
+    ])
+    fp_cases.append(_case("thk_fp_fmul_dsd", "fp.ieee.mixed.fmul_dsd", "m88k.inst.fp_arith",
+                          _encode_one("fmul.dsd r8, r4, r6"),
+                          in0=f32_bits(2.5), in1=f64_bits(1.25),
+                          exp0=_f_mixed_arith("mul", "d", "s", "d", f32_bits(2.5), f64_bits(1.25))))
+
+    sb.add_thunk("thk_fp_fdiv_dds", [
+        "\tld\tr4, r2, 0", "\tld\tr5, r2, 4",
+        "\tld\tr6, r2, 12",
+        "\tfdiv.dds\tr8, r4, r6",
+        "\tst\tr8, r2, 24", "\tst\tr9, r2, 28", "\tjmp\tr1",
+    ])
+    fp_cases.append(_case("thk_fp_fdiv_dds", "fp.ieee.mixed.fdiv_dds", "m88k.inst.fp_arith",
+                          _encode_one("fdiv.dds r8, r4, r6"),
+                          in0=f64_bits(7.0), in1=f32_bits(2.0),
+                          exp0=_f_mixed_arith("div", "d", "d", "s", f64_bits(7.0), f32_bits(2.0))))
+
     # fcmp.sdd (mask lower 8 ordered bits: cp/eq/ne/gt/le/lt/ge)
     sb.add_thunk("thk_fp_fcmp_d", [
         "\tld\tr4, r2, 0", "\tld\tr5, r2, 4",
@@ -794,6 +1143,42 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
         fp_cases.append(_case("thk_fp_fcmp_d", f"fp.ieee.fcmp.{idx}", "m88k.inst.fp_cmp_cvt",
                               _encode_one("fcmp.sdd r8, r4, r6"), in0=a, in1=b, exp0=_m88k_fcmp_bits(a, b)))
 
+    # fcmp.sss (single-precision compare)
+    sb.add_thunk("thk_fp_fcmp_s", [
+        "\tld\tr4, r2, 4", "\tld\tr6, r2, 12",
+        "\tfcmp.sss\tr8, r4, r6",
+        "\tmask\tr8, r8, 0x00ff",
+        "\tst\tr0, r2, 24", "\tst\tr8, r2, 28", "\tjmp\tr1",
+    ])
+    for idx, (a, b) in enumerate([
+        (f32_bits(2.0), f32_bits(2.0)),
+        (f32_bits(-1.0), f32_bits(1.0)),
+        (f32_bits(5.0), f32_bits(2.5)),
+    ]):
+        fp_cases.append(_case("thk_fp_fcmp_s", f"fp.ieee.fcmp_s.{idx}", "m88k.inst.fp_cmp_cvt",
+                              _encode_one("fcmp.sss r8, r4, r6"), in0=a, in1=b,
+                              exp0=_m88k_fcmp_bits(_f32_to_f64_bits(a), _f32_to_f64_bits(b))))
+
+    # fcmp.sdd interval bits ou(8)/ib(9)/in(10)/ob(11) (MC88100 p. 3-51)
+    sb.add_thunk("thk_fp_fcmp_interval", [
+        "\tld\tr4, r2, 0", "\tld\tr5, r2, 4",
+        "\tld\tr6, r2, 8", "\tld\tr7, r2, 12",
+        "\tfcmp.sdd\tr8, r4, r6",
+        "\tmask\tr8, r8, 0x0fff",
+        "\tst\tr0, r2, 24", "\tst\tr8, r2, 28", "\tjmp\tr1",
+    ])
+    for idx, (a, b) in enumerate([
+        (f64_bits(-1.0), f64_bits(10.0)),
+        (f64_bits(0.0),  f64_bits(10.0)),
+        (f64_bits(5.0),  f64_bits(10.0)),
+        (f64_bits(10.0), f64_bits(10.0)),
+        (f64_bits(11.0), f64_bits(10.0)),
+        (f64_bits(-2.0), f64_bits(-5.0)),  # rS2 < 0 -> ou/ib/in/ob all 0
+    ]):
+        fp_cases.append(_case("thk_fp_fcmp_interval", f"fp.ieee.fcmp_interval.{idx}", "m88k.inst.fp_cmp_cvt",
+                              _encode_one("fcmp.sdd r8, r4, r6"), in0=a, in1=b,
+                              exp0=_m88k_fcmp_bits(a, b, include_interval=True)))
+
     sb.add_thunk("thk_fp_flt_ds", [
         "\tld\tr4, r2, 4",
         "\tflt.ds\tr6, r4",
@@ -802,13 +1187,134 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
     fp_cases.append(_case("thk_fp_flt_ds", "fp.ieee.flt.0", "m88k.inst.fp_cmp_cvt",
                           _encode_one("flt.ds r6, r4"), in0=0xffffffd6, exp0=f64_bits(-42.0)))
 
+    sb.add_thunk("thk_fp_flt_ss", [
+        "\tld\tr4, r2, 4",
+        "\tflt.ss\tr6, r4",
+        "\tst\tr0, r2, 24", "\tst\tr6, r2, 28", "\tjmp\tr1",
+    ])
+    fp_cases.append(_case("thk_fp_flt_ss", "fp.ieee.flt.1", "m88k.inst.fp_cmp_cvt",
+                          _encode_one("flt.ss r6, r4"), in0=0xffffffd6, exp0=f32_bits(-42.0)))
+
+    # int.sd and int.ss across all 4 FPCR.RM modes (bits 15:14: 0=RN, 1=RZ, 2=RM, 3=RP)
+    sb.add_thunk("thk_fp_int_sd_rm", [
+        "\tld\tr4, r2, 0", "\tld\tr5, r2, 4",
+        "\tld\tr8, r2, 12",           # FPCR value (RM << 14)
+        "\tfstcr\tr8, fpcr",
+        "\tint.sd\tr6, r4",
+        "\tfstcr\tr0, fpcr",          # restore default RN
+        "\tst\tr0, r2, 24", "\tst\tr6, r2, 28", "\tjmp\tr1",
+    ])
+    sb.add_thunk("thk_fp_int_ss_rm", [
+        "\tld\tr4, r2, 4",
+        "\tld\tr8, r2, 12",
+        "\tfstcr\tr8, fpcr",
+        "\tint.ss\tr6, r4",
+        "\tfstcr\tr0, fpcr",
+        "\tst\tr0, r2, 24", "\tst\tr6, r2, 28", "\tjmp\tr1",
+    ])
+    for rm_bits, rm_name, rm_model in [
+        (0 << 14, "rn", RND_NORMAL),
+        (1 << 14, "rz", RND_CHOPPED),
+        (2 << 14, "rm", RND_MINUS),
+        (3 << 14, "rp", RND_PLUS),
+    ]:
+        for idx, fv in enumerate([2.5, 2.3, -2.3, -2.5]):
+            d64 = f64_bits(fv)
+            exp = round_to_int(ieee_t_decode(d64)[0], rm_model) & MASK32
+            fp_cases.append(_case("thk_fp_int_sd_rm", f"fp.ieee.int.sd_{rm_name}.{idx}", "m88k.inst.fp_cmp_cvt",
+                                  _encode_one("int.sd r6, r4"), in0=d64, in1=rm_bits, exp0=exp))
+        s32 = f32_bits(-2.3)
+        exp_s = round_to_int(ieee_t_decode(_f32_to_f64_bits(s32))[0], rm_model) & MASK32
+        fp_cases.append(_case("thk_fp_int_ss_rm", f"fp.ieee.int.ss_{rm_name}.0", "m88k.inst.fp_cmp_cvt",
+                              _encode_one("int.ss r6, r4"), in0=s32, in1=rm_bits, exp0=exp_s))
+
+    # nint.sd / nint.ss (always round-to-nearest ties-to-even)
+    sb.add_thunk("thk_fp_nint_sd", [
+        "\tld\tr4, r2, 0", "\tld\tr5, r2, 4",
+        "\tnint.sd\tr6, r4",
+        "\tst\tr0, r2, 24", "\tst\tr6, r2, 28", "\tjmp\tr1",
+    ])
+    sb.add_thunk("thk_fp_nint_ss", [
+        "\tld\tr4, r2, 4",
+        "\tnint.ss\tr6, r4",
+        "\tst\tr0, r2, 24", "\tst\tr6, r2, 28", "\tjmp\tr1",
+    ])
+    for idx, fv in enumerate([2.5, 3.5, -2.5, -3.5]):
+        d64 = f64_bits(fv)
+        exp = round_to_int(ieee_t_decode(d64)[0], RND_NORMAL) & MASK32
+        fp_cases.append(_case("thk_fp_nint_sd", f"fp.ieee.nint.sd.{idx}", "m88k.inst.fp_cmp_cvt",
+                              _encode_one("nint.sd r6, r4"), in0=d64, exp0=exp))
+    fp_cases.append(_case("thk_fp_nint_ss", "fp.ieee.nint.ss.0", "m88k.inst.fp_cmp_cvt",
+                          _encode_one("nint.ss r6, r4"), in0=f32_bits(3.5), exp0=4))
+
     sb.add_thunk("thk_fp_trnc_sd", [
         "\tld\tr4, r2, 0", "\tld\tr5, r2, 4",
         "\ttrnc.sd\tr6, r4",
         "\tst\tr0, r2, 24", "\tst\tr6, r2, 28", "\tjmp\tr1",
     ])
+    sb.add_thunk("thk_fp_trnc_ss", [
+        "\tld\tr4, r2, 4",
+        "\ttrnc.ss\tr6, r4",
+        "\tst\tr0, r2, 24", "\tst\tr6, r2, 28", "\tjmp\tr1",
+    ])
     fp_cases.append(_case("thk_fp_trnc_sd", "fp.ieee.trnc.0", "m88k.inst.fp_cmp_cvt",
                           _encode_one("trnc.sd r6, r4"), in0=f64_bits(-3.9), exp0=(-3) & MASK32))
+    fp_cases.append(_case("thk_fp_trnc_ss", "fp.ieee.trnc.1", "m88k.inst.fp_cmp_cvt",
+                          _encode_one("trnc.ss r6, r4"), in0=f32_bits(-3.9), exp0=(-3) & MASK32))
+
+    # fldcr / fstcr / fxcr on FPCR (fcr63) and FPSR (fcr62)
+    sb.add_thunk("thk_fp_fpcr_ops", [
+        "\tor\tr3, r0, 0xc000",       # RM = 3 (RP)
+        "\tfstcr\tr3, fpcr",
+        "\tfldcr\tr4, fpcr",          # r4 = 0xc000
+        "\tor\tr5, r0, 0x4000",       # RM = 1 (RZ)
+        "\tfxcr\tr6, r5, fpcr",       # r6 = old (0xc000), fpcr = 0x4000
+        "\tfldcr\tr7, fpcr",          # r7 = 0x4000
+        "\tfstcr\tr0, fpcr",          # restore 0
+        "\tmak\tr4, r4, 16<16>",      # r4 << 16
+        "\tmask\tr6, r6, 0xffff",
+        "\txor\tr4, r4, r6",          # 0xc000c000 if fldcr==fxcr_old==0xc000
+        "\tst\tr4, r2, 24",           # hi = 0xc000c000
+        "\tst\tr7, r2, 28",           # lo = 0x00004000
+        "\tjmp\tr1",
+    ])
+    fp_cases.append(_case("thk_fp_fpcr_ops", "fp.ieee.fpcr.0", "m88k.inst.fp_ctrl",
+                          _encode_one("fxcr r6, r5, fpcr"), exp0=0xc000c00000004000))
+
+    sb.add_thunk("thk_fp_fpsr_ops", [
+        "\tor\tr3, r0, 0x1f",         # AFINV..AFINX
+        "\tfstcr\tr3, fpsr",
+        "\tfldcr\tr4, fpsr",
+        "\tfstcr\tr0, fpsr",          # clear fpsr
+        "\tfldcr\tr5, fpsr",          # must be 0
+        "\tst\tr4, r2, 24",           # hi = 0x1f
+        "\tst\tr5, r2, 28",           # lo = 0
+        "\tjmp\tr1",
+    ])
+    fp_cases.append(_case("thk_fp_fpsr_ops", "fp.ieee.fpcr.1", "m88k.inst.fp_ctrl",
+                          _encode_one("fstcr r3, fpsr"), exp0=0x0000001f00000000))
+
+    # FPCR.RM rounding modes applied to fdiv.ddd (MC88100 §3.2.5 / §6.8.1)
+    sb.add_thunk("thk_fp_fdiv_d_rm", [
+        "\tld\tr4, r2, 0", "\tld\tr5, r2, 4",
+        "\tld\tr6, r2, 8", "\tld\tr7, r2, 12",
+        "\tld\tr10, r2, 20",          # FPCR value (RM << 14)
+        "\tfstcr\tr10, fpcr",
+        "\tfdiv.ddd\tr8, r4, r6",
+        "\tfstcr\tr0, fpcr",          # restore RN
+        "\tst\tr8, r2, 24", "\tst\tr9, r2, 28", "\tjmp\tr1",
+    ])
+    for rm_bits, rm_name, rm_model in [
+        (0 << 14, "rn", RND_NORMAL),
+        (1 << 14, "rz", RND_CHOPPED),
+        (2 << 14, "rm", RND_MINUS),
+        (3 << 14, "rp", RND_PLUS),
+    ]:
+        for idx, (num, den) in enumerate([(2.0, 3.0), (-2.0, 3.0)]):
+            a64, b64 = f64_bits(num), f64_bits(den)
+            exp = ieee_arith_alpha("div", False, a64, b64, rm_model)
+            fp_cases.append(_case("thk_fp_fdiv_d_rm", f"fp.ieee.rm_arith.{rm_name}.{idx}", "m88k.inst.fp_ctrl",
+                                  _encode_one("fdiv.ddd r8, r4, r6"), in0=a64, in1=b64, in2=rm_bits, exp0=exp))
     sb.add_group("fp.ieee", CAP_M88K_BASE | CAP_M88K_FPU, 0, 0, fp_cases)
 
     # 9. MC88110-only instructions (gated on CAP_M88K_88110; skipped on 88100!)
@@ -829,6 +1335,19 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
     cases_88110.append(_case("thk_88110_muls", "int.88110.muls.0", "m88k.inst.88110_muldiv",
                              _encode_one("muls r5, r3, r4"),
                              in0=0xfffffff9, in1=6, exp0=(-42) & MASK32))
+    sb.add_thunk("thk_88110_divu_d", [
+        "\tld\tr4, r2, 0", "\tld\tr5, r2, 4",   # 64-bit dividend in r4:r5
+        "\tld\tr3, r2, 12",                     # 32-bit divisor in r3
+        "\tdivu.d\tr6, r4, r3",
+        "\tst\tr0, r2, 24", "\tst\tr6, r2, 28", "\tjmp\tr1",
+    ])
+    cases_88110.append(_case("thk_88110_divu_d", "int.88110.divu_d.0", "m88k.inst.88110_muldiv",
+                             _encode_one("divu.d r6, r4, r3"),
+                             in0=0x0000000100000010, in1=0x10, exp0=0x10000001))
+    # MC88110 supports signed div with negative operands in hardware (MC88110 §9.3.3)
+    for idx, (a, b, q) in enumerate([(-100, 7, -14), (100, -7, -14), (-100, -7, 14)]):
+        cases_88110.append(_case(t_div, f"int.88110.div_neg.{idx}", "m88k.inst.88110_muldiv",
+                                 op_div, in0=a & MASK32, in1=b & MASK32, exp0=q & MASK32))
     sb.add_group("int.88110", CAP_M88K_BASE | CAP_M88K_88110, 0, 0, cases_88110)
 
     # 10. Trap tests (require CAP_M88K_TRAPS)
@@ -839,6 +1358,34 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
     trap_cases.append(_case("thk_r_sub", "trap.core.sub_ovf.0", "m88k.inst.add_sub",
                             _encode_one("sub r5, r3, r4"),
                             in0=0x80000000, in1=1, exp0=9, exp_trap=OG_TRAP_ARITH))
+    trap_cases.append(_case("thk_imm_add", "trap.core.add_imm_ovf.0", "m88k.inst.add_sub",
+                            _encode_one("add r5, r3, 0x1234"),
+                            in0=0x7fffff00, in1=0x1234, exp0=9, exp_trap=OG_TRAP_ARITH))
+    trap_cases.append(_case("thk_imm_sub", "trap.core.sub_imm_ovf.0", "m88k.inst.add_sub",
+                            _encode_one("sub r5, r3, 0x1234"),
+                            in0=0x80000100, in1=0x1234, exp0=9, exp_trap=OG_TRAP_ARITH))
+    sb.add_thunk("thk_trap_add_ci_ovf", [
+        "\tld\tr3, r2, 4",            # 0xffffffff
+        "\tld\tr4, r2, 12",           # 1
+        "\tld\tr6, r2, 20",           # 0x7fffffff
+        "\taddu.co\tr0, r3, r4",      # sets PSR.C = 1
+        "\tadd.ci\tr5, r6, r0",       # 0x7fffffff + 0 + C(1) -> signed ovf (vec 9)
+        "\tjmp\tr1",
+    ])
+    trap_cases.append(_case("thk_trap_add_ci_ovf", "trap.core.add_ci_ovf.0", "m88k.inst.carry_ops",
+                            _encode_one("add.ci r5, r6, r0"),
+                            in0=0xffffffff, in1=1, in2=0x7fffffff, exp0=9, exp_trap=OG_TRAP_ARITH))
+    sb.add_thunk("thk_trap_sub_ci_ovf", [
+        "\tld\tr3, r2, 4",            # 0
+        "\tld\tr4, r2, 12",           # 1
+        "\tld\tr6, r2, 20",           # 0x80000000
+        "\tsubu.co\tr0, r3, r4",      # 0 - 1 borrows -> PSR.C = 0
+        "\tsub.ci\tr5, r6, r0",       # 0x80000000 - 0 - borrow(1) -> signed ovf (vec 9)
+        "\tjmp\tr1",
+    ])
+    trap_cases.append(_case("thk_trap_sub_ci_ovf", "trap.core.sub_ci_ovf.0", "m88k.inst.carry_ops",
+                            _encode_one("sub.ci r5, r6, r0"),
+                            in0=0, in1=1, in2=0x80000000, exp0=9, exp_trap=OG_TRAP_ARITH))
     trap_cases.append(_case("thk_r_divu", "trap.core.divu_zero.0", "m88k.inst.divu",
                             _encode_one("divu r5, r3, r4"),
                             in0=42, in1=0, exp0=8, exp_trap=OG_TRAP_ARITH))
@@ -855,6 +1402,43 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
                             _encode_one("tbnd r3, 10"),
                             in0=11, exp0=7, exp_trap=OG_TRAP_ARITH))
 
+    sb.add_thunk("thk_trap_tbnd_reg", [
+        "\tld\tr3, r2, 4",
+        "\tld\tr4, r2, 12",
+        "\ttbnd\tr3, r4",             # traps (vec 7) if unsigned r3 > r4
+        "\tjmp\tr1",
+    ])
+    trap_cases.append(_case("thk_trap_tbnd_reg", "trap.core.tbnd_reg.0", "m88k.inst.traps",
+                            _encode_one("tbnd r3, r4"),
+                            in0=11, in1=10, exp0=7, exp_trap=OG_TRAP_ARITH))
+
+    sb.add_thunk("thk_trap_tb0", [
+        "\tld\tr3, r2, 4",
+        "\ttb0\t3, r3, 128",          # bit 3 of 0 is 0 -> vec 128
+        "\tjmp\tr1",
+    ])
+    trap_cases.append(_case("thk_trap_tb0", "trap.core.tb0.0", "m88k.inst.traps",
+                            _encode_one("tb0 3, r3, 128"),
+                            in0=0, exp0=128, exp_trap=OG_TRAP_OTHER))
+
+    sb.add_thunk("thk_trap_tb1", [
+        "\tld\tr3, r2, 4",
+        "\ttb1\t3, r3, 129",          # bit 3 of 8 is 1 -> vec 129
+        "\tjmp\tr1",
+    ])
+    trap_cases.append(_case("thk_trap_tb1", "trap.core.tb1.0", "m88k.inst.traps",
+                            _encode_one("tb1 3, r3, 129"),
+                            in0=8, exp0=129, exp_trap=OG_TRAP_OTHER))
+
+    sb.add_thunk("thk_trap_tcnd", [
+        "\tld\tr3, r2, 4",
+        "\ttcnd\teq0, r3, 130",       # r3 == 0 -> vec 130
+        "\tjmp\tr1",
+    ])
+    trap_cases.append(_case("thk_trap_tcnd", "trap.core.tcnd.0", "m88k.inst.traps",
+                            _encode_one("tcnd eq0, r3, 130"),
+                            in0=0, exp0=130, exp_trap=OG_TRAP_OTHER))
+
     sb.add_thunk("thk_trap_misalign", [
         "\tld\tr3, r2, 44",
         "\tld\tr4, r3, 1",            # unaligned 32-bit load -> vector 4
@@ -863,6 +1447,45 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
     trap_cases.append(_case("thk_trap_misalign", "trap.core.misalign_ld.0", "m88k.inst.ld_st",
                             _encode_one("ld r4, r3, 1"),
                             exp0=4, exp_trap=OG_TRAP_UNALIGN))
+
+    sb.add_thunk("thk_trap_misalign_h", [
+        "\tld\tr3, r2, 44",
+        "\tld.h\tr4, r3, 1",          # unaligned 16-bit load -> vector 4
+        "\tjmp\tr1",
+    ])
+    trap_cases.append(_case("thk_trap_misalign_h", "trap.core.misalign_ldh.0", "m88k.inst.ld_st",
+                            _encode_one("ld.h r4, r3, 1"),
+                            exp0=4, exp_trap=OG_TRAP_UNALIGN))
+
+    sb.add_thunk("thk_trap_misalign_st", [
+        "\tld\tr3, r2, 44",
+        "\tst\tr0, r3, 2",            # unaligned 32-bit store -> vector 4
+        "\tjmp\tr1",
+    ])
+    trap_cases.append(_case("thk_trap_misalign_st", "trap.core.misalign_st.0", "m88k.inst.ld_st",
+                            _encode_one("st r0, r3, 2"),
+                            exp0=4, exp_trap=OG_TRAP_UNALIGN))
+
+    sb.add_thunk("thk_trap_misalign_ldd", [
+        "\tld\tr3, r2, 44",
+        "\tld.d\tr4, r3, 4",          # word-aligned but not 8-byte aligned -> vector 4
+        "\tjmp\tr1",
+    ])
+    trap_cases.append(_case("thk_trap_misalign_ldd", "trap.core.misalign_ldd.0", "m88k.inst.ld_st",
+                            _encode_one("ld.d r4, r3, 4"),
+                            exp0=4, exp_trap=OG_TRAP_UNALIGN))
+
+    sb.add_thunk("thk_trap_sfd1_disabled", [
+        "\tldcr\tr3, psr",
+        "\tset\tr3, r3, 1<3>",        # PSR.SFD1 = 1 (disable SFU1/FPU)
+        "\tstcr\tr3, psr",
+        "\ttb1\t0, r0, 0",            # serialize
+        "\tfadd.sss\tr5, r3, r4",     # must raise SFU1 precise (vec 114)
+        "\tjmp\tr1",
+    ])
+    trap_cases.append(_case("thk_trap_sfd1_disabled", "trap.core.sfd1_disabled.0", "m88k.behav.priv_sfd1_traps",
+                            _encode_one("fadd.sss r5, r3, r4"),
+                            exp0=114, exp_trap=OG_TRAP_ARITH))
 
     sb.add_thunk("thk_trap_unimp", [
         "\t.long\t0xfc000000",        # unimplemented opcode -> vector 5

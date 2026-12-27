@@ -17,6 +17,7 @@
 .equ OG_TRAP_UNALIGN, 3
 .equ OG_TRAP_MEM,     5
 .equ OG_TRAP_PRIV,    6
+.equ OG_TRAP_OTHER,   7
 
 .text
 .align 2
@@ -267,6 +268,9 @@ mv_divzero:	or r2, r0, 8;   br.n mvme_trap_common; or r3, r0, OG_TRAP_ARITH
 mv_intovf:	or r2, r0, 9;   br.n mvme_trap_common; or r3, r0, OG_TRAP_ARITH
 mv_sfu1p:	or r2, r0, 114; br.n mvme_trap_common; or r3, r0, OG_TRAP_ARITH
 mv_sfu1i:	or r2, r0, 115; br.n mvme_trap_common; or r3, r0, OG_TRAP_ARITH
+mv_t128:	or r2, r0, 128; br.n mvme_trap_common; or r3, r0, OG_TRAP_OTHER
+mv_t129:	or r2, r0, 129; br.n mvme_trap_common; or r3, r0, OG_TRAP_OTHER
+mv_t130:	or r2, r0, 130; br.n mvme_trap_common; or r3, r0, OG_TRAP_OTHER
 
 .align 12
 mvme_vbr:
@@ -284,7 +288,11 @@ mvme_vbr:
 	.space 824
 	br mv_sfu1p;        nop
 	br mv_sfu1i;        nop
-	.space 3000
+	.space 96
+	br mv_t128;         nop
+	br mv_t129;         nop
+	br mv_t130;         nop
+	.space 3048
 
 .rodata
 str_board_mvme:

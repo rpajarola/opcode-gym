@@ -84,7 +84,7 @@ def run_m88k(gxemul: str, check_known: bool) -> int:
     for label, extra_args, elf, required in [
         ("gxemul testm88k (MC88100 + traps)", ["-E", "testm88k", "-C", "88100"], "opcode-gym-m88k-gxemul.elf", True),
         ("gxemul mvme187 (MVME BUG + traps)", ["-E", "mvme88k", "-e", "mvme187"], "opcode-gym-m88k-mvme.elf", True),
-        ("gxemul testm88k (MC88110) [known missing 88110 mulu.d/muls in gxemul]",
+        ("gxemul testm88k (MC88110) [known missing 88110 mulu.d/muls/divu.d in gxemul]",
          ["-E", "testm88k", "-C", "88110"], "opcode-gym-m88k-gxemul.elf", check_known),
     ]:
         ok, _ = run_cmd(label, [gxemul, "-q"] + extra_args + [os.path.join(bdir, elf)])
