@@ -1,0 +1,226 @@
+arch: ns32k
+manuals:
+  ismanual: "National Semiconductor Series 32000 Instruction Set Reference Manual (2017 ed.)"
+  databook: "National Semiconductor 1988 Series 32000 Microprocessors Databook (NS32016/NS32032/NS32532/NS32081/NS32381)"
+
+items:
+  # --- Integer ALU, Carry, Quick & Sign/Zero Extension ---
+  ns32k.inst.add_sub:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.1 (ADDi, SUBi, ADDCi, SUBCi, ADDQi, MOVQi, NEGi, ABSi — .B/.W/.D + C/F flags & upper-byte preservation)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [int.alu.add, int.alu.sub, int.alu.addc_subc, int.alu.quick, int.alu.neg_abs, int.alu.movxz]
+    verified_hw: []
+
+  ns32k.inst.muldiv:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.1 (MULi, MEIi 2i unsigned, DIVi/MODi flooring toward -inf, QUOi/REMi truncating toward 0, DEIi 2i/i unsigned)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [int.muldiv.mul, int.muldiv.mei, int.muldiv.div_mod, int.muldiv.quo_rem, int.muldiv.dei]
+    verified_hw: []
+
+  ns32k.inst.bcd:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.2 (ADDPi, SUBPi packed BCD .B/.W/.D with PSR[C] carry/borrow)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.bcd.addp, int.bcd.subp]
+    verified_hw: []
+
+  ns32k.inst.cmp_cond:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.1 & Ch.5 (CMPi, CMPQi Z/N/L flags, all 14 Bcond and Scondi conditions)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.cmp.cmp, int.cmp.cmpq, int.cmp.bcond, int.cmp.scond]
+    verified_hw: []
+
+  ns32k.inst.logic_shift:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.4 (ANDi, ORi, BICi, XORi, COMi, NOTi boolean LSB invert, ASHi, LSHi, ROTi signed +/- counts)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.logic.basic, int.logic.com_not, int.shift.ash, int.shift.lsh, int.shift.rot]
+    verified_hw: []
+
+  ns32k.inst.bit:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.5 (TBITi, SBITi, SBITIi, CBITi, CBITIi, IBITi reg & mem incl. negative offsets, FFSi, CVTP)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.bit.tbit, int.bit.scibit, int.bit.ffs, int.bit.cvtp]
+    verified_hw: []
+
+  ns32k.inst.bitfield:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.6 (EXTi, EXTSi, INSi, INSSi register & cross-byte memory bit fields)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.bitfield.ext, int.bitfield.exts, int.bitfield.ins, int.bitfield.inss]
+    verified_hw: []
+
+  ns32k.inst.string:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.7 (MOVSi/MOVST, CMPSi/CMPST, SKPSi/SKPST — forward, Backward B, Until U, While W, Translate T)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [mem.str.movs, mem.str.cmps, mem.str.skps]
+    verified_hw: []
+
+  ns32k.inst.block:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.8 (MOVMi, CMPMi .B/.W/.D up to 16 bytes)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [mem.blk.movm, mem.blk.cmpm]
+    verified_hw: []
+
+  ns32k.inst.array_addr:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.9 & §4.4 (CHECKi [upper,lower], INDEXi, ADDR, memory-relative, TOS, scaled indexing [rN:b/w/d/q])"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [mem.addr.modes, mem.addr.scaled, mem.array.check, mem.array.index]
+    verified_hw: []
+
+  ns32k.inst.control:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.10 (BR, BSR/JSR/RET, ACBi, CASEi, ENTER/EXIT, SAVE/RESTORE, ADJSPi, LPRi/SPRi UPSR/FP/SP, BICPSRB/BISPSRB, NOP)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [ctl.flow.acb, ctl.flow.case, ctl.flow.frame, ctl.flow.psr]
+    verified_hw: []
+
+  ns32k.inst.module:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §2.8.2 & Ch.5 (CXPD / RXP external module descriptor call & return, SB reload)"
+    coverage: { normal: tested, edge: untested, trap: n/a }
+    tests: [ctl.module.cxpd_rxp]
+    verified_hw: []
+
+  # --- NS32081 / NS32381 IEEE-754 Floating-Point ---
+  ns32k.inst.fp_arith:
+    kind: instruction
+    variants: [ns32081, ns32381]
+    mode: user
+    spec: "ismanual §3.3 (ADDf, SUBf, MULf, DIVf, NEGf, ABSf, MOVf, CMPf — single F & double L)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [fp.ieee.add_sub, fp.ieee.mul_div, fp.ieee.neg_abs_mov, fp.ieee.cmp]
+    verified_hw: []
+
+  ns32k.inst.fp_cvt_fsr:
+    kind: instruction
+    variants: [ns32081, ns32381]
+    mode: user
+    spec: "ismanual §2.4.2 & §3.3 (MOVFL, MOVLF, MOVif, ROUNDfi, TRUNCfi, FLOORfi, LFSR/SFSR & 4 RM rounding modes)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [fp.ieee.cvt, fp.ieee.round_modes, fp.ieee.fsr]
+    verified_hw: []
+
+  ns32k.inst.fp_32381:
+    kind: instruction
+    variants: [ns32381]
+    mode: user
+    spec: "ismanual Ch.5 & databook §3 (NS32381 Format 12: DOTf, POLYf, LOGBf, SCALBf + odd 64-bit registers f1/f3/f5/f7)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.ns32381.dot, fp.ns32381.poly, fp.ns32381.logb_scalb, fp.ns32381.odd_regs]
+    verified_hw: []
+
+  # --- NS32532 Extensions ---
+  ns32k.inst.ns32532:
+    kind: instruction
+    variants: [ns32532]
+    mode: priv
+    spec: "databook §2-3 (NS32532 LPRD/SPRD CFG, PSR[V] OVF vector 13, CINV cache invalidate, CFG.DE Direct-Exception)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [cpu.ns32532.cfg, cpu.ns32532.ovf, cpu.ns32532.cinv, cpu.ns32532.direct_exc]
+    verified_hw: []
+
+  # --- MMU / Custom Slave (untested without page-table setup / custom hardware) ---
+  ns32k.inst.mmu:
+    kind: instruction
+    variants: [ns32082, ns32382, ns32532]
+    mode: priv
+    spec: "ismanual §3.12 (LMR, SMR, RDVAL, WRVAL, MOVSUi, MOVUSi — requires MMU page tables)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  ns32k.inst.custom:
+    kind: instruction
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.13 (CCAL*, CMOV*, CCMP*, LCSR/SCSR — requires custom slave coprocessor)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  # --- Architectural Behaviors & Traps ---
+  ns32k.behav.div_floor_vs_trunc:
+    kind: behavior
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §3.1 (DIVi/MODi round toward -inf with remainder matching divisor sign vs QUOi/REMi toward 0)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.muldiv.div_mod, int.muldiv.quo_rem]
+    verified_hw: []
+
+  ns32k.behav.partial_reg_preserve:
+    kind: behavior
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: user
+    spec: "ismanual §4.4.1 (Byte/word register operations leave upper 24/16 bits of 32-bit r0..r7 unmodified)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.alu.add, int.alu.sub]
+    verified_hw: []
+
+  ns32k.behav.traps_sync:
+    kind: behavior
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: priv
+    spec: "databook §3.2.8 (INTBASE Non-Direct traps: SVC=5, DVZ=6, FLG=7, BPT=8, TRC=9, UND=10)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [trap.sync.svc, trap.sync.bpt, trap.sync.flag, trap.sync.dvz, trap.sync.und, trap.sync.trc]
+    verified_hw: []
+
+  ns32k.behav.traps_fpu:
+    kind: behavior
+    variants: [ns32081, ns32381]
+    mode: priv
+    spec: "ismanual §3.3.7 (CFG.F=0 raises UND=10; FPU divide-by-zero & invalid op raise SLAVE/FPU=3 with FSR.TT)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [trap.fpu.cfg_disabled, trap.fpu.divzero, trap.fpu.invalid]
+    verified_hw: []
+
+  ns32k.behav.traps_priv:
+    kind: behavior
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: priv
+    spec: "ismanual §2.9 & databook §3.2.8.3 (Privileged ops in User Mode PSR[U]=1 raise ILL=4; RETT restores PSR/MOD/PC)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [trap.priv.ill_lpr, trap.priv.ill_setcfg, trap.priv.ill_rett]
+    verified_hw: []
+
+  ns32k.behav.traps_ns32532_ovf:
+    kind: behavior
+    variants: [ns32532]
+    mode: priv
+    spec: "databook §3.2.8.5 (NS32532 PSR[V]=1 raises OVF=13 on integer overflow; ignored on NS32016/NS32032)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [cpu.ns32532.ovf]
+    verified_hw: []

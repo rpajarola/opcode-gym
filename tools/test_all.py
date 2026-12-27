@@ -44,10 +44,11 @@ def main() -> int:
     )
     step("Run host harness unit test", ["./build/host/test_harness"], env=env)
     step("Cross-check Alpha assembler against GNU as", [sys.executable, "test/test_asm_alpha.py"])
-    step("Build all targets (alpha, m88k, mips, mipsel, ppc) & validate coverage.yaml",
+    step("Verify NS32000 assembler against NSC manual vectors", [sys.executable, "test/test_asm_ns32k.py"])
+    step("Build all targets (alpha, m88k, mips, mipsel, ns32k, ppc) & validate coverage.yaml",
          [sys.executable, "tools/build.py", "all"])
     step(
-        "Syntax-check all 5 generated POSIX C wrappers",
+        "Syntax-check all 6 generated POSIX C wrappers",
         [
             "sh", "-c",
             " && ".join(
@@ -57,13 +58,14 @@ def main() -> int:
                     "build/m88k/opcode-gym-m88k-posix.c",
                     "build/mips/opcode-gym-mips-posix.c",
                     "build/mipsel/opcode-gym-mipsel-posix.c",
+                    "build/ns32k/opcode-gym-ns32k-posix.c",
                     "build/ppc/opcode-gym-ppc-posix.c",
                 ]
             ),
         ],
     )
     step("Run all architectures on emulators", [sys.executable, "tools/run.py", "all"])
-    for arch in ("alpha", "m88k", "mips", "ppc"):
+    for arch in ("alpha", "m88k", "mips", "ns32k", "ppc"):
         step(f"Coverage report ({arch})", [sys.executable, "tools/coverage.py", "report", arch])
     print("\nALL CHECKS PASSED")
     return 0

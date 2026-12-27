@@ -24,14 +24,16 @@ if REPO_ROOT not in sys.path:
 from arch.alpha.gen_suite import build_alpha_suite
 from arch.m88k.gen_suite import build_m88k_suite
 from arch.mips.gen_suite import build_mips_suite
+from arch.ns32k.gen_suite import build_ns32k_suite
 from arch.ppc.gen_suite import build_ppc_suite
 from tools.asm.alpha import AlphaAssembler
 from tools.asm.m88k import M88kAssembler
 from tools.asm.mips import MipsAssembler
+from tools.asm.ns32k import Ns32kAssembler
 from tools.asm.ppc import PpcAssembler
 from tools.coverage import validate as validate_coverage
 from tools.img.ecoff import build_ecoff
-from tools.img.elf import EM_88K, EM_ALPHA, EM_MIPS, EM_PPC, build_elf32, build_elf64
+from tools.img.elf import EM_88K, EM_ALPHA, EM_MIPS, EM_NS32K, EM_PPC, build_elf32, build_elf64
 from tools.img.posix_c import emit_posix_c
 from tools.img.srec import build_srec
 from tools.img.srm import SRM_LOAD_ADDR, build_srm_bootblock_img, build_srm_raw
@@ -426,9 +428,96 @@ def build_ppc(outdir: str) -> None:
             print(f"Built {out_path} ({len(c_src)} bytes, {len(img.relocs32)} relocs)")
 
 
+def build_ns32k(outdir: str) -> None:
+    os.makedirs(outdir, exist_ok=True)
+    harness_asm = compile_file(os.path.join(REPO_ROOT, "core", "harness.c"), arch="ns32k")
+    suite_asm, manifest = build_ns32k_suite()
+
+    manifest_path = os.path.join(outdir, "manifest.json")
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+    errs = validate_coverage("ns32k", set(manifest["specs"]), set(manifest["ids"]))
+    if errs:
+        for e in errs:
+            print(f"COVERAGE VALIDATION ERROR: {e}", file=sys.stderr)
+        raise SystemExit(1)
+
+    targets = [
+        ("mame",  "rt/ns32k/rt_mame.S",        0x00000000, "mame_bin"),
+        ("pc532", "rt/ns32k/rt_pc532.S",       0x00008000, "pc532"),
+        ("posix", "rt/ns32k/rt_posix_entry.S", 0x00000000, "posix_c"),
+    ]
+
+    for name, rt_rel, base_vaddr, fmt in targets:
+        rt_src = open(os.path.join(REPO_ROOT, rt_rel), "r", encoding="utf-8").read()
+        asm = Ns32kAssembler()
+        asm.add_source(rt_src)
+        asm.add_source(harness_asm)
+        asm.add_source(suite_asm)
+        img = asm.assemble()
+
+        entry_off = img.symbols["_start"]
+        if fmt == "mame_bin":
+            # Self-relocating PIC flat binary: patch header +0x08 (reloc_off) &
+            # +0x0c (reloc_count), append uint32 LE relocation table at _image_end.
+            raw = bytearray(img.data)
+            reloc_off = len(raw)
+            reloc_cnt = len(img.relocs32)
+            struct.pack_into("<II", raw, 8, reloc_off, reloc_cnt)
+            for roff in img.relocs32:
+                raw.extend(struct.pack("<I", roff))
+            if reloc_cnt * 4 > img.bss_size:
+                raise RuntimeError(f"ns32k reloc table ({reloc_cnt*4}B) exceeds bss_size ({img.bss_size}B)")
+            out_path = os.path.join(outdir, "opcode-gym-ns32k-mame.bin")
+            with open(out_path, "wb") as f:
+                f.write(raw)
+            lst_path = os.path.join(outdir, "opcode-gym-ns32k-mame.lst")
+            with open(lst_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(img.listing) + "\n")
+            total_ram = len(img.data) + img.bss_size
+            print(f"Built {out_path} ({len(raw)} bytes, {reloc_cnt} relocs, total RAM {total_ram} bytes)")
+        elif fmt == "pc532":
+            elf_bytes = build_elf32(
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                base_vaddr=base_vaddr,
+                entry_offset=entry_off,
+                relocs32=img.relocs32,
+                symbols=img.symbols,
+                machine=EM_NS32K,
+                big_endian=False,
+            )
+            elf_path = os.path.join(outdir, "opcode-gym-ns32k-pc532.elf")
+            with open(elf_path, "wb") as f:
+                f.write(elf_bytes)
+            raw_bin = bytearray(img.data)
+            for off in img.relocs32:
+                v = struct.unpack_from("<I", raw_bin, off)[0]
+                struct.pack_into("<I", raw_bin, off, (v + base_vaddr) & 0xffffffff)
+            bin_path = os.path.join(outdir, "opcode-gym-ns32k-pc532.bin")
+            with open(bin_path, "wb") as f:
+                f.write(raw_bin)
+            print(f"Built {elf_path}, {bin_path} ({len(raw_bin)} raw bytes, {len(img.relocs32)} relocs)")
+        elif fmt == "posix_c":
+            c_src = emit_posix_c(
+                arch="ns32k",
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                entry_offset=entry_off,
+                relocs=img.relocs32,
+                ptr_bits=32,
+                big_endian=False,
+                rt_posix_template_path=os.path.join(REPO_ROOT, "rt", "posix", "rt_posix.c"),
+            )
+            out_path = os.path.join(outdir, "opcode-gym-ns32k-posix.c")
+            with open(out_path, "w", encoding="utf-8") as f:
+                f.write(c_src)
+            print(f"Built {out_path} ({len(c_src)} bytes, {len(img.relocs32)} relocs)")
+
+
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: tools/build.py <alpha|m88k|mips|mipsel|ppc|all>")
+        print("usage: tools/build.py <alpha|m88k|mips|mipsel|ns32k|ppc|all>")
         return 1
     arch = sys.argv[1]
     if arch == "all":
@@ -436,6 +525,7 @@ def main() -> int:
         build_m88k(os.path.join(REPO_ROOT, "build", "m88k"))
         build_mips(os.path.join(REPO_ROOT, "build", "mips"), big_endian=True)
         build_mips(os.path.join(REPO_ROOT, "build", "mipsel"), big_endian=False)
+        build_ns32k(os.path.join(REPO_ROOT, "build", "ns32k"))
         build_ppc(os.path.join(REPO_ROOT, "build", "ppc"))
         return 0
     outdir = os.path.join(REPO_ROOT, "build", arch)
@@ -450,6 +540,9 @@ def main() -> int:
         return 0
     if arch == "mipsel":
         build_mips(outdir, big_endian=False)
+        return 0
+    if arch == "ns32k":
+        build_ns32k(outdir)
         return 0
     if arch == "ppc":
         build_ppc(outdir)

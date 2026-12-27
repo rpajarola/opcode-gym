@@ -10,6 +10,7 @@ from tools.minicc.ir import IRBuilder
 from tools.minicc.backend_alpha import compile_alpha
 from tools.minicc.backend_m88k import compile_m88k
 from tools.minicc.backend_mips import compile_mips
+from tools.minicc.backend_ns32k import compile_ns32k
 from tools.minicc.backend_ppc import compile_ppc
 
 
@@ -19,6 +20,7 @@ ARCH_PTR_SIZE = {
     "mips": 4,
     "mipsel": 4,
     "mips64": 8,
+    "ns32k": 4,
     "ppc": 4,
     "ppc64": 8,
 }
@@ -38,6 +40,8 @@ def compile_file(path: str, arch: str = "alpha", defines: dict[str, str] | None 
         return compile_mips(ir, big_endian=True)
     if arch == "mipsel":
         return compile_mips(ir, big_endian=False)
+    if arch == "ns32k":
+        return compile_ns32k(ir)
     if arch == "ppc":
         return compile_ppc(ir)
     raise ValueError(f"unsupported minicc target architecture: {arch}")

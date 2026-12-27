@@ -13,6 +13,7 @@ EM_ALPHA = 0x9026
 EM_MIPS = 8
 EM_PPC = 20
 EM_88K = 5
+EM_NS32K = 97
 
 
 def build_elf64(
