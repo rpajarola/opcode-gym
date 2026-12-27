@@ -90,6 +90,8 @@ D_MEM_OPS = {
     "sth": 44, "sthu": 45, "lmw": 46, "stmw": 47,
 }
 D_FPMEM_OPS = {"lfs": 48, "lfsu": 49, "lfd": 50, "lfdu": 51, "stfs": 52, "stfsu": 53, "stfd": 54, "stfdu": 55}
+# POWER2 DS-form quadword FP loads/stores (4-byte aligned displacement, bits 30..31 = 00):
+DS_FPMEM_OPS = {"lfq": 56, "lfqu": 57, "stfq": 60, "stfqu": 61}
 D_ALU_RS_RA = {"ori": 24, "oris": 25, "xori": 26, "xoris": 27, "andi.": 28, "andis.": 29}
 D_ALU_RT_RA = {"mulli": 7, "subfic": 8, "dozi": 9, "addic": 12, "addic.": 13, "addi": 14, "addis": 15}
 
@@ -127,6 +129,8 @@ X_SH_IMM = {
 # Opcode 31 X-form cache management (ra, rb):
 X_CACHE_2 = {
     "dcbst": 54, "dcbf": 86, "dcbtst": 246, "dcbt": 278, "icbi": 982, "dcbz": 1014,
+    # POWER1 / POWER2 cache ops (update rA when rA != 0; deleted in PowerPC):
+    "clf": 118, "cli": 502, "dclst": 630,
 }
 
 # Opcode 31 X-form indexed loads/stores (rt/rs, ra, rb):
@@ -135,13 +139,16 @@ X_MEM_3 = {
     "stwcx.": 150, "stwx": 151, "stwux": 183, "stbx": 215, "stbux": 247,
     "lscbx": 277, "lscbx.": 277,
     "lhzx": 279, "lhzux": 311, "lhax": 343, "lhaux": 375, "sthx": 407, "sthux": 439,
-    "lswx": 533, "lwbrx": 534, "stswx": 661, "stwbrx": 662, "lhbrx": 790, "sthbrx": 918,
+    "lswx": 533, "lwbrx": 534, "stswx": 661, "stwbrx": 662, "lhbrx": 790,
+    "rac": 818, "rac.": 818, "sthbrx": 918,
 }
 
 # Opcode 31 X-form indexed FP loads/stores (frt/frs, ra, rb):
 X_FPMEM_3 = {
     "lfsx": 535, "lfsux": 567, "lfdx": 599, "lfdux": 631,
     "stfsx": 663, "stfsux": 695, "stfdx": 727, "stfdux": 759,
+    # POWER2 quadword indexed FP loads/stores:
+    "lfqx": 791, "lfqux": 823, "stfqx": 919, "stfqux": 951,
     "stfiwx": 983,
 }
 
@@ -164,7 +171,10 @@ COND_BR = {
 FP_A_2 = {"fdiv": 18, "fsub": 20, "fadd": 21}   # frt, fra, frb (frc=0)
 FP_A_MUL = {"fmul": 25}                         # frt, fra, frc (frb=0)
 FP_A_3 = {"fmsub": 28, "fmadd": 29, "fnmsub": 30, "fnmadd": 31}  # frt, fra, frc, frb
-FP_X_2 = {"frsp": 12, "fctiw": 14, "fctiwz": 15, "fneg": 40, "fmr": 72, "fnabs": 136, "fabs": 264}
+FP_X_2 = {
+    "frsp": 12, "fctiw": 14, "fctiwz": 15, "fcir": 14, "fcirz": 15,
+    "fneg": 40, "fmr": 72, "fnabs": 136, "fabs": 264,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -773,6 +783,13 @@ class PpcAssembler:
             disp_s, ra = _parse_mem_op(args[1])
             disp, _ = _eval_expr(disp_s, symbols, local_labels, cur_pos)
             return [enc_d(D_FPMEM_OPS[mnem], frt, ra, disp)]
+        if mnem in DS_FPMEM_OPS:
+            frt = parse_fpr(args[0])
+            disp_s, ra = _parse_mem_op(args[1])
+            disp, _ = _eval_expr(disp_s, symbols, local_labels, cur_pos)
+            if disp & 3:
+                raise ValueError(f"POWER2 {mnem} displacement must be 4-byte aligned: {disp}")
+            return [enc_d(DS_FPMEM_OPS[mnem], frt, ra, disp & ~3)]
 
         # D-form ALU
         if mnem in D_ALU_RT_RA:
@@ -841,6 +858,10 @@ class PpcAssembler:
             return [enc_a(59, parse_fpr(args[0]), 0, parse_fpr(args[1]), 0, 24, rc)]
         if base == "frsqrte":
             return [enc_a(63, parse_fpr(args[0]), 0, parse_fpr(args[1]), 0, 26, rc)]
+        if base == "fsqrt":
+            return [enc_a(63, parse_fpr(args[0]), 0, parse_fpr(args[1]), 0, 22, rc)]
+        if base == "fsqrts":
+            return [enc_a(59, parse_fpr(args[0]), 0, parse_fpr(args[1]), 0, 22, rc)]
         is_s = base.endswith("s") and base[:-1] in (*FP_A_2, *FP_A_MUL, *FP_A_3)
         fp_op = 59 if is_s else 63
         fp_base = base[:-1] if is_s else base

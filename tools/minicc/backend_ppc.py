@@ -70,11 +70,28 @@ __og_shr64:
 .Lp_shr_done:
 	blr
 
-/* __og_mul64(r3=a_hi, r4=a_lo, r5=b_hi, r6=b_lo) -> (r3=hi, r4=lo) */
+/* __og_mul64(r3=a_hi, r4=a_lo, r5=b_hi, r6=b_lo) -> (r3=hi, r4=lo)
+ * POWER1/POWER2/PowerPC common-mode (uses 16x16 mullw split, no mulhwu). */
 .align 2
 __og_mul64:
 	mullw	r7, r4, r6		/* lo = low(a_lo * b_lo) */
-	mulhwu	r8, r4, r6		/* hi = high(a_lo * b_lo) */
+	rlwinm	r8, r4, 0, 16, 31	/* r8  = a0 */
+	rlwinm	r9, r4, 16, 16, 31	/* r9  = a1 */
+	rlwinm	r10, r6, 0, 16, 31	/* r10 = b0 */
+	rlwinm	r11, r6, 16, 16, 31	/* r11 = b1 */
+	mullw	r12, r8, r10		/* p00 = a0 * b0 */
+	mullw	r8, r8, r11		/* p01 = a0 * b1 */
+	mullw	r10, r9, r10		/* p10 = a1 * b0 */
+	mullw	r9, r9, r11		/* p11 = a1 * b1 */
+	rlwinm	r12, r12, 16, 16, 31	/* p00 >> 16 */
+	add	r8, r8, r12		/* p01 + (p00 >> 16) <= 0xfffeffff */
+	addc	r8, r8, r10		/* + p10, carry -> XER[CA] */
+	li	r12, 0
+	addze	r12, r12		/* r12 = CA (0 or 1) */
+	rlwinm	r12, r12, 16, 15, 15	/* r12 = CA << 16 */
+	rlwinm	r8, r8, 16, 16, 31	/* >> 16 */
+	add	r8, r8, r9		/* + p11 */
+	add	r8, r8, r12		/* r8 = unsigned high(a_lo * b_lo) */
 	mullw	r9, r3, r6
 	add	r8, r8, r9		/* + low(a_hi * b_lo) */
 	mullw	r9, r4, r5
@@ -92,7 +109,7 @@ def _reload_pic_base(out: list[str], uid: list[int]) -> None:
     out.append(f"{lbl}:")
     out.append("\tmflr\tr30")
     out.append(f"\tld32\tr11, {lbl} - _image_start")
-    out.append("\tsubf\tr30, r11, r30")
+    out.append("\tsubfc\tr30, r11, r30")
 
 
 def _sysv_arg_layout(arg_sizes: list[int]) -> list[tuple[str, int]]:
@@ -217,7 +234,8 @@ def _emit_func(fn: IRFunc, uid: list[int]) -> list[str]:
             elif sz == 1:
                 out.append("\tlbz\tr4, 0(r11)")
                 if signed:
-                    out.append("\textsb\tr4, r4")
+                    out.append("\trlwinm\tr4, r4, 24, 0, 7")
+                    out.append("\tsrawi\tr4, r4, 24")
                     out.append("\tsrawi\tr3, r4, 31")
                 else:
                     out.append("\tli\tr3, 0")
@@ -247,7 +265,8 @@ def _emit_func(fn: IRFunc, uid: list[int]) -> list[str]:
             load_t32("r4", ins.a)
             if sz == 1:
                 if signed:
-                    out.append("\textsb\tr4, r4")
+                    out.append("\trlwinm\tr4, r4, 24, 0, 7")
+                    out.append("\tsrawi\tr4, r4, 24")
                 else:
                     out.append("\tandi.\tr4, r4, 0xff")
             elif sz == 2:

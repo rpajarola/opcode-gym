@@ -15,7 +15,7 @@ _start:
 1:
 	mflr	r30
 	ld32	r11, 1b - _image_start
-	subf	r30, r11, r30
+	subfc	r30, r11, r30
 	ldaddr	r1, lnx_stack_top
 
 	ldaddr	r3, lnx_ops_buf
@@ -52,7 +52,7 @@ rt_putc:
 	bl	2f
 2:	mflr	r30
 	ld32	r11, 2b - _image_start
-	subf	r30, r11, r30
+	subfc	r30, r11, r30
 
 	ldaddr	r5, lnx_outpos
 	lwz	r6, 0(r5)
@@ -82,7 +82,7 @@ rt_flush:
 	bl	5f
 5:	mflr	r30
 	ld32	r11, 5b - _image_start
-	subf	r30, r11, r30
+	subfc	r30, r11, r30
 
 	ldaddr	r6, lnx_outpos
 	lwz	r5, 0(r6)
@@ -118,11 +118,11 @@ rt_detect_cpu:
 	bl	8f
 8:	mflr	r30
 	ld32	r11, 8b - _image_start
-	subf	r30, r11, r30
+	subfc	r30, r11, r30
 
 	li	r5, 0
 	stw	r5, 0(r3)
-	li	r6, 3				/* CAP_PPC_BASE | CAP_PPC_FPU */
+	li	r6, 0x23			/* CAP_PPC_BASE | CAP_PPC_FPU | CAP_PPC_ISA */
 	stw	r6, 4(r3)
 	stw	r5, 8(r3); stw r5, 12(r3)
 	stw	r5, 16(r3); stw r5, 20(r3)
