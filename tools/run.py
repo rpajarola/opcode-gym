@@ -14,10 +14,26 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
+import time
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _print_interesting(out: str) -> bool:
+    interesting = [
+        l.rstrip("\r") for l in out.splitlines()
+        if l.startswith(("@", "PASS ", "FAIL ", "SKIP "))
+    ]
+    for l in interesting:
+        print("  " + l)
+    if not interesting:
+        for l in out.splitlines()[-12:]:
+            print("  [raw] " + l)
+    return any(l.startswith("@VERDICT PASS") for l in interesting)
 
 
 def run_cmd(label: str, cmd: list[str], timeout: int = 60) -> tuple[bool, str]:
@@ -36,17 +52,42 @@ def run_cmd(label: str, cmd: list[str], timeout: int = 60) -> tuple[bool, str]:
         out = (e.stdout or b"").decode("latin-1")
         out += "\n[stopped at timeout / debugger prompt]\n"
 
-    interesting = [
-        l.rstrip("\r") for l in out.splitlines()
-        if l.startswith(("@", "PASS ", "FAIL ", "SKIP "))
-    ]
-    for l in interesting:
-        print("  " + l)
-    if not interesting:
-        for l in out.splitlines()[-12:]:
-            print("  [raw] " + l)
-    ok = any(l.startswith("@VERDICT PASS") for l in interesting)
-    return ok, out
+    return _print_interesting(out), out
+
+
+def run_lemu_serial(label: str, cmd: list[str], timeout: float = 15.0) -> tuple[bool, str]:
+    """Run a QEMU/LEMU system target with `-serial file:...`, stopping once @COVERAGE appears."""
+    with tempfile.NamedTemporaryFile(prefix="og-lemu-", suffix=".log", delete=False) as tf:
+        serial_path = tf.name
+    full_cmd = cmd + ["-serial", f"file:{serial_path}"]
+    print(f"\n=== {label} ===")
+    print("$ " + " ".join(full_cmd))
+    proc = subprocess.Popen(full_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    out = ""
+    try:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if os.path.exists(serial_path):
+                with open(serial_path, "r", encoding="latin-1", errors="replace") as f:
+                    out = f.read()
+                if "@COVERAGE " in out:
+                    break
+            if proc.poll() is not None:
+                break
+            time.sleep(0.05)
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        if os.path.exists(serial_path):
+            with open(serial_path, "r", encoding="latin-1", errors="replace") as f:
+                out = f.read()
+            os.remove(serial_path)
+    return _print_interesting(out), out
 
 
 def run_alpha(gxemul: str, qemu: str, check_qemu: bool) -> int:
@@ -92,7 +133,7 @@ def run_m88k(gxemul: str, check_known: bool) -> int:
     return failures
 
 
-def run_mips(gxemul: str, big_endian: bool, check_known: bool) -> int:
+def run_mips(gxemul: str, lemu_dir: str, big_endian: bool, check_known: bool) -> int:
     arch_tag = "mips" if big_endian else "mipsel"
     bdir = os.path.join(REPO_ROOT, "build", arch_tag)
     failures = 0
@@ -114,6 +155,21 @@ def run_mips(gxemul: str, big_endian: bool, check_known: bool) -> int:
             if not ok:
                 failures += 1
 
+    lbin = os.path.join(lemu_dir, "qemu-system-mips64" if big_endian else "qemu-system-mips64el")
+    if os.path.exists(lbin):
+        end_tag = "BE" if big_endian else "LE"
+        for label, cpu, elf in [
+            (f"lemu malta (R4000 {end_tag} + MIPS II/III + traps)", "R4000", f"opcode-gym-{arch_tag}-malta64.elf"),
+            (f"lemu malta (24Kf MIPS32 {end_tag} + traps)", "24Kf", f"opcode-gym-{arch_tag}-malta32.elf"),
+        ]:
+            ok, _ = run_lemu_serial(
+                label,
+                [lbin, "-M", "malta", "-cpu", cpu, "-display", "none", "-vga", "none",
+                 "-monitor", "none", "-kernel", os.path.join(bdir, elf)],
+            )
+            if not ok:
+                failures += 1
+
     qbin = shutil.which(f"qemu-{arch_tag}")
     if qbin:
         ok, _ = run_cmd(
@@ -127,7 +183,17 @@ def run_mips(gxemul: str, big_endian: bool, check_known: bool) -> int:
     return failures
 
 
-def run_ppc(gxemul: str, check_known: bool) -> int:
+def _ensure_prep_jump_rom(bdir: str) -> str:
+    rom_path = os.path.join(bdir, "prep-jump.rom")
+    rom = bytearray(1024 * 1024)
+    # At reset vector 0xfff00100 (+0x100): lis r3, 1; mtctr r3; bctr -> 0x00010000
+    struct.pack_into(">III", rom, 0x100, 0x3c600001, 0x7c6903a6, 0x4e800420)
+    with open(rom_path, "wb") as f:
+        f.write(rom)
+    return rom_path
+
+
+def run_ppc(gxemul: str, lemu_dir: str, check_known: bool) -> int:
     bdir = os.path.join(REPO_ROOT, "build", "ppc")
     failures = 0
 
@@ -142,11 +208,37 @@ def run_ppc(gxemul: str, check_known: bool) -> int:
     else:
         print("(qemu-ppc not found, skipping)")
 
+    lbin = os.path.join(lemu_dir, "qemu-system-ppc")
+    lbios = os.path.join(os.path.dirname(lemu_dir), "pc-bios")
+    if os.path.exists(lbin):
+        rom_path = _ensure_prep_jump_rom(bdir)
+        prep_elf = os.path.join(bdir, "opcode-gym-ppc-prep.elf")
+        for label, cpu in [
+            ("lemu 40p (PPC601 + POWER-bridge + traps)", "601"),
+            ("lemu 40p (PPC750 + traps)", "750"),
+        ]:
+            ok, _ = run_lemu_serial(
+                label,
+                [lbin, "-M", "40p", "-cpu", cpu, "-bios", rom_path,
+                 "-device", f"loader,file={prep_elf}",
+                 "-display", "none", "-vga", "none", "-monitor", "none"],
+            )
+            if not ok:
+                failures += 1
+        if os.path.isdir(lbios):
+            ok, _ = run_lemu_serial(
+                "lemu mac99 (G4 MPC7400, OpenBIOS OFW)",
+                [lbin, "-L", lbios, "-M", "mac99", "-nographic", "-monitor", "none",
+                 "-kernel", os.path.join(bdir, "opcode-gym-ppc-ofw.bin")],
+            )
+            if not ok:
+                failures += 1
+
     if os.path.exists(gxemul):
         for label, extra_args, elf in [
-            ("gxemul macppc g4 (OpenFirmware runtime) [known gxemul X.21 + lswi/fdivs/FPSCR/addo]",
+            ("gxemul macppc g4 (OpenFirmware runtime) [known gxemul X.25/X.26]",
              ["-E", "macppc", "-e", "g4"], "opcode-gym-ppc-ofw.elf"),
-            ("gxemul testppc (PPC750 + traps) [known gxemul X.21 + lswi/fdivs/FPSCR/addo]",
+            ("gxemul testppc (PPC750 + traps) [known gxemul X.25/X.26]",
              ["-E", "testppc", "-C", "PPC750"], "opcode-gym-ppc-gxemul.elf"),
         ]:
             ok, _ = run_cmd(label, [gxemul, "-q"] + extra_args + [os.path.join(bdir, elf)], timeout=6)
@@ -159,6 +251,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("arch", choices=["alpha", "m88k", "mips", "mipsel", "ppc", "all"])
     ap.add_argument("--gxemul", default=os.path.join(REPO_ROOT, "..", "gxemul", "gxemul"))
+    ap.add_argument("--lemu", default=os.path.join(REPO_ROOT, "..", "lemu", "build-sys"))
     ap.add_argument("--qemu", default=shutil.which("qemu-alpha") or "")
     ap.add_argument("--check-qemu", action="store_true")
     ap.add_argument("--check-gxemul-known", action="store_true")
@@ -170,11 +263,11 @@ def main() -> int:
     if args.arch in ("m88k", "all"):
         failures += run_m88k(args.gxemul, args.check_gxemul_known)
     if args.arch in ("mips", "all"):
-        failures += run_mips(args.gxemul, big_endian=True, check_known=args.check_gxemul_known)
+        failures += run_mips(args.gxemul, args.lemu, big_endian=True, check_known=args.check_gxemul_known)
     if args.arch in ("mipsel", "all"):
-        failures += run_mips(args.gxemul, big_endian=False, check_known=args.check_gxemul_known)
+        failures += run_mips(args.gxemul, args.lemu, big_endian=False, check_known=args.check_gxemul_known)
     if args.arch in ("ppc", "all"):
-        failures += run_ppc(args.gxemul, args.check_gxemul_known)
+        failures += run_ppc(args.gxemul, args.lemu, args.check_gxemul_known)
     return 1 if failures else 0
 
 

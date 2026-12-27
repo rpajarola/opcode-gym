@@ -252,9 +252,11 @@ def build_mips(outdir: str, big_endian: bool) -> None:
         )
 
     targets = [
-        ("gxemul", "rt/mips/rt_gxemul.S",      0x80010000, "elf32"),
-        ("linux",  "rt/mips/rt_linux.S",       0x00400000, "elf32"),
-        ("posix",  "rt/mips/rt_posix_entry.S", 0x00000000, "posix_c"),
+        ("gxemul",  "rt/mips/rt_gxemul.S",      0x80010000,         "elf32"),
+        ("malta32", "rt/mips/rt_malta.S",       0x80100000,         "elf32"),
+        ("malta64", "rt/mips/rt_malta.S",       0xffffffff80100000, "elf64"),
+        ("linux",   "rt/mips/rt_linux.S",       0x00400000,         "elf32"),
+        ("posix",   "rt/mips/rt_posix_entry.S", 0x00000000,         "posix_c"),
     ]
     if not big_endian:
         targets.append(("dec-prom", "rt/mips/rt_dec_prom.S", 0x80030000, "ecoff"))
@@ -287,6 +289,23 @@ def build_mips(outdir: str, big_endian: bool) -> None:
             lst_path = os.path.join(outdir, f"opcode-gym-{arch_tag}-{name}.lst")
             with open(lst_path, "w", encoding="utf-8") as f:
                 f.write("\n".join(img.listing) + "\n")
+            print(f"Built {out_path} ({len(elf_bytes)} bytes, {len(img.relocs32)} relocs)")
+        elif fmt == "elf64":
+            elf_bytes = build_elf64(
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                base_vaddr=base_vaddr,
+                entry_offset=entry_off,
+                relocs64=[],
+                symbols=img.symbols,
+                machine=EM_MIPS,
+                big_endian=big_endian,
+                relocs32=img.relocs32,
+            )
+            out_path = os.path.join(outdir, f"opcode-gym-{arch_tag}-{name}.elf")
+            with open(out_path, "wb") as f:
+                f.write(elf_bytes)
+            os.chmod(out_path, 0o755)
             print(f"Built {out_path} ({len(elf_bytes)} bytes, {len(img.relocs32)} relocs)")
         elif fmt == "ecoff":
             ecoff_bytes = build_ecoff(
@@ -347,6 +366,7 @@ def build_ppc(outdir: str) -> None:
 
     targets = [
         ("gxemul", "rt/ppc/rt_gxemul.S",      0x00010000, "elf32"),
+        ("prep",   "rt/ppc/rt_prep.S",        0x00010000, "elf32"),
         ("ofw",    "rt/ppc/rt_ofw.S",         0x01000000, "elf32"),
         ("linux",  "rt/ppc/rt_linux.S",       0x10000000, "elf32"),
         ("posix",  "rt/ppc/rt_posix_entry.S", 0x00000000, "posix_c"),

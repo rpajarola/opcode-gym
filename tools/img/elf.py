@@ -24,8 +24,9 @@ def build_elf64(
     symbols: dict[str, int],
     machine: int = EM_ALPHA,
     big_endian: bool = False,
+    relocs32: list[int] | None = None,
 ) -> bytes:
-    """Emit a static ELF64 executable with base_vaddr applied to all relocs64."""
+    """Emit a static ELF64 executable with base_vaddr applied to all relocs64/relocs32."""
     end = ">" if big_endian else "<"
     ei_data = 2 if big_endian else 1
 
@@ -33,6 +34,11 @@ def build_elf64(
     for off in relocs64:
         (val,) = struct.unpack_from(end + "Q", buf, off)
         struct.pack_into(end + "Q", buf, off, (val + base_vaddr) & 0xffffffffffffffff)
+    if relocs32:
+        base32 = base_vaddr & 0xffffffff
+        for off in relocs32:
+            (val,) = struct.unpack_from(end + "I", buf, off)
+            struct.pack_into(end + "I", buf, off, (val + base32) & 0xffffffff)
 
     # File layout:
     #   0x0000: ELF64 header (64 bytes)
