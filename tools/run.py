@@ -84,8 +84,7 @@ def run_m88k(gxemul: str, check_known: bool) -> int:
     for label, extra_args, elf, required in [
         ("gxemul testm88k (MC88100 + traps)", ["-E", "testm88k", "-C", "88100"], "opcode-gym-m88k-gxemul.elf", True),
         ("gxemul mvme187 (MVME BUG + traps)", ["-E", "mvme88k", "-e", "mvme187"], "opcode-gym-m88k-mvme.elf", True),
-        ("gxemul testm88k (MC88110) [known missing 88110 mulu.d/muls/divu.d in gxemul]",
-         ["-E", "testm88k", "-C", "88110"], "opcode-gym-m88k-gxemul.elf", check_known),
+        ("gxemul testm88k (MC88110 + traps)", ["-E", "testm88k", "-C", "88110"], "opcode-gym-m88k-gxemul.elf", True),
     ]:
         ok, _ = run_cmd(label, [gxemul, "-q"] + extra_args + [os.path.join(bdir, elf)])
         if required and not ok:
@@ -107,12 +106,12 @@ def run_mips(gxemul: str, big_endian: bool, check_known: bool) -> int:
             failures += 1
 
     if big_endian and os.path.exists(gxemul):
-        for label, cpu, tmo in [
-            ("gxemul testmips (R3000 BE + traps) [known gxemul reserved opcode 0x0e debugger drop]", "R3000", 10),
-            ("gxemul testmips (R4400 BE + MIPS II/III + traps) [known gxemul teqi isa<32, trunc.w.d, missing round.w.d]", "R4400", 6),
+        for label, cpu in [
+            ("gxemul testmips (R3000 BE + traps)", "R3000"),
+            ("gxemul testmips (R4400 BE + MIPS II/III + traps)", "R4400"),
         ]:
-            ok, _ = run_cmd(label, [gxemul, "-q", "-E", "testmips", "-C", cpu, os.path.join(bdir, "opcode-gym-mips-gxemul.elf")], timeout=tmo)
-            if check_known and not ok:
+            ok, _ = run_cmd(label, [gxemul, "-q", "-E", "testmips", "-C", cpu, os.path.join(bdir, "opcode-gym-mips-gxemul.elf")])
+            if not ok:
                 failures += 1
 
     qbin = shutil.which(f"qemu-{arch_tag}")
@@ -145,13 +144,13 @@ def run_ppc(gxemul: str, check_known: bool) -> int:
 
     if os.path.exists(gxemul):
         for label, extra_args, elf in [
-            ("gxemul macppc g4 (OpenFirmware runtime) [known gxemul PPC shift>=32 & fcmpu NaN bugs]",
+            ("gxemul macppc g4 (OpenFirmware runtime)",
              ["-E", "macppc", "-e", "g4"], "opcode-gym-ppc-ofw.elf"),
-            ("gxemul testppc (PPC750 + sc trap) [known gxemul PPC shift>=32, fcmpu NaN, missing tw]",
+            ("gxemul testppc (PPC750 + traps)",
              ["-E", "testppc", "-C", "PPC750"], "opcode-gym-ppc-gxemul.elf"),
         ]:
             ok, _ = run_cmd(label, [gxemul, "-q"] + extra_args + [os.path.join(bdir, elf)])
-            if check_known and not ok:
+            if not ok:
                 failures += 1
     return failures
 

@@ -1338,12 +1338,15 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
     sb.add_thunk("thk_88110_divu_d", [
         "\tld\tr4, r2, 0", "\tld\tr5, r2, 4",   # 64-bit dividend in r4:r5
         "\tld\tr3, r2, 12",                     # 32-bit divisor in r3
-        "\tdivu.d\tr6, r4, r3",
-        "\tst\tr0, r2, 24", "\tst\tr6, r2, 28", "\tjmp\tr1",
+        "\tdivu.d\tr6, r4, r3",                 # 64-bit quotient in r6:r7 (MC88110 10-16)
+        "\tst\tr6, r2, 24", "\tst\tr7, r2, 28", "\tjmp\tr1",
     ])
     cases_88110.append(_case("thk_88110_divu_d", "int.88110.divu_d.0", "m88k.inst.88110_muldiv",
                              _encode_one("divu.d r6, r4, r3"),
-                             in0=0x0000000100000010, in1=0x10, exp0=0x10000001))
+                             in0=0x0000000100000010, in1=0x10, exp0=0x0000000010000001))
+    cases_88110.append(_case("thk_88110_divu_d", "int.88110.divu_d.1", "m88k.inst.88110_muldiv",
+                             _encode_one("divu.d r6, r4, r3"),
+                             in0=0xffffffffffffffff, in1=2, exp0=0x7fffffffffffffff))
     # MC88110 supports signed div with negative operands in hardware (MC88110 §9.3.3)
     for idx, (a, b, q) in enumerate([(-100, 7, -14), (100, -7, -14), (-100, -7, 14)]):
         cases_88110.append(_case(t_div, f"int.88110.div_neg.{idx}", "m88k.inst.88110_muldiv",
