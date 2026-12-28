@@ -1,0 +1,168 @@
+arch: x86_16
+manuals:
+  i8086: "Intel iAPX 86, 88, 186 and 188 User's Manual: Programmer's Reference (210911-001)"
+  i80286: "Intel iAPX 286 Programmer's Reference Manual (210498-005)"
+  necv: "NEC uPD70108/uPD70116 (V20/V30) User's Manual (1986)"
+  ap485: "Intel Application Note AP-485: Processor Identification (241618-004)"
+
+items:
+  # --- 8086 / 8088 Core Integer, BCD, Mul/Div, Logic, Shifts ---
+  x86_16.inst.alu:
+    kind: instruction
+    variants: [i8086, i8088, i80186, nec_v30, i80286]
+    mode: user
+    spec: "i8086 Ch.3 (ADD, ADC, SUB, SBB, CMP, INC/DEC preserve CF, NEG, CBW, CWD — 8/16-bit + CF/PF/AF/ZF/SF/OF)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.alu.add_adc, int.alu.sub_sbb_cmp, int.alu.inc_dec_neg, int.alu.cbw_cwd]
+    verified_hw: []
+
+  x86_16.inst.bcd:
+    kind: instruction
+    variants: [i8086, i8088, i80186, nec_v30, i80286]
+    mode: user
+    spec: "i8086 Ch.3 & necv (DAA, DAS, AAA, AAS, AAM/AAD base 10 & custom imm8 vs NEC V20/V30 base-10 quirk)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.bcd.daa_das, int.bcd.aaa_aas, int.bcd.aam_aad]
+    verified_hw: []
+
+  x86_16.inst.muldiv:
+    kind: instruction
+    variants: [i8086, i8088, i80186, nec_v30, i80286]
+    mode: user
+    spec: "i8086 Ch.3 (MUL, IMUL 8/16-bit + CF/OF, DIV, IDIV truncating toward 0 + #DE traps)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [int.muldiv.mul_imul, int.muldiv.div_idiv]
+    verified_hw: []
+
+  x86_16.inst.logic_shift:
+    kind: instruction
+    variants: [i8086, i8088, i80186, nec_v30, i80286]
+    mode: user
+    spec: "i8086 Ch.3 (AND, OR, XOR, TEST, NOT, SHL/SHR/SAR/ROL/ROR/RCL/RCR by 1 & CL, CL=0 & CL=32 masking quirk)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.logic.basic, int.shift.by1, int.shift.bycl, int.shift.mask32]
+    verified_hw: []
+
+  x86_16.inst.data_str:
+    kind: instruction
+    variants: [i8086, i8088, i80186, nec_v30, i80286]
+    mode: user
+    spec: "i8086 Ch.3 (16-bit ModRM, LEA, LDS, LES, XCHG, XLATB, seg overrides, REP/REPE/REPNE MOVS/STOS/LODS/CMPS/SCAS, DF=0/1, CX=0)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [mem.data.addr_modes, mem.str.movs_stos, mem.str.cmps_scas]
+    verified_hw: []
+
+  x86_16.inst.control:
+    kind: instruction
+    variants: [i8086, i8088, i80186, nec_v30, i80286]
+    mode: user
+    spec: "i8086 Ch.3 (all 16 Jcc, LOOP/LOOPE/LOOPNE/JCXZ, CALL/RET/RETF, LAHF/SAHF, flag ops, SALC, PUSH SP & FLAGS[12:15] quirks)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [ctl.flow.jcc, ctl.flow.loop_jcxz, ctl.flow.call_flags, ctl.flow.quirks]
+    verified_hw: []
+
+  # --- 80186 / 80188 Extensions ---
+  x86_16.inst.186:
+    kind: instruction
+    variants: [i80186, nec_v30, i80286]
+    mode: user
+    spec: "i8086 Ch.3 (PUSHA/POPA, PUSH imm8/16, IMUL r,r/m,imm, SHIFT imm8, ENTER level 0/1/2, LEAVE, BOUND, IDIV -32768/1)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [cpu.186.pusha_imm, cpu.186.imul_shift, cpu.186.enter_leave, cpu.186.bound, cpu.186.idiv]
+    verified_hw: []
+
+  # --- NEC V20 / V30 Extensions ---
+  x86_16.inst.necv:
+    kind: instruction
+    variants: [nec_v30]
+    mode: user
+    spec: "necv Ch.5 (ROL4, ROR4 nibble rotate, ADD4S, SUB4S multi-digit packed BCD string ops)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.necv.rol4_ror4, cpu.necv.bcd_str]
+    verified_hw: []
+
+  # --- Intel 8087 / 80287 x87 FPU ---
+  x86_16.inst.fpu_8087:
+    kind: instruction
+    variants: [i8087, i80287]
+    mode: user
+    spec: "i8086 Supp. & i80286 Supp. (FNINIT/CW/SW, FLD/FSTP m32/64/80, FILD/FISTP, FADD/FSUB/FMUL/FDIV/FSQRT/FABS/FCHS/FRNDINT/FSCALE/FPREM, FCOM/FTST/FXAM, 4 RC rounding modes, F2XM1/FYL2X/FPATAN)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [fp.8087.arith, fp.8087.cvt_const, fp.8087.cmp_rc, fp.8087.trans]
+    verified_hw: []
+
+  # --- Intel 80286 Real Mode System & Traps ---
+  x86_16.inst.286_rm:
+    kind: instruction
+    variants: [i80286]
+    mode: priv
+    spec: "i80286 Ch.10 & App.B (SMSW/LMSW/CLTS, LGDT/SGDT, LIDT/SIDT, #NM on MSW.EM/TS, #UD on PM-only ops in Real Mode, #DE faulting IP, #GP/#SS at 0xFFFF limit)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [cpu.286_rm.msw_dt, cpu.286_rm.nm_ud, cpu.286_rm.limits_de]
+    verified_hw: []
+
+  # --- Intel 80286 Protected Mode ---
+  x86_16.inst.286_pm_desc:
+    kind: instruction
+    variants: [i80286]
+    mode: priv
+    spec: "i80286 Ch.6-10 (PE=1 entry, LMSW cannot clear PE, LLDT/SLDT, LTR/STR + TSS busy bit, LAR, LSL, VERR, VERW, ARPL, LDT segment access, IOPL/NT in PM)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [cpu.286_pm.enter_sys, cpu.286_pm.lar_lsl, cpu.286_pm.ver_arpl, cpu.286_pm.ldt_flags]
+    verified_hw: []
+
+  x86_16.inst.286_pm_prot:
+    kind: instruction
+    variants: [i80286]
+    mode: priv
+    spec: "i80286 Ch.7-9 (Protected-Mode faults & error codes: #GP limit/RO/null/expand-down, #NP not-present, #SS stack, Ring-0 -> Ring-3 IRET, CPL=3 #GP(0), Ring-3 -> Ring-0 Call Gate)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [cpu.286_pm.faults, cpu.286_pm.ring3_gate]
+    verified_hw: []
+
+  # --- Untested Hardware-Specific I/O / 286 Task Switch ---
+  x86_16.inst.286_task_switch:
+    kind: instruction
+    variants: [i80286]
+    mode: priv
+    spec: "i80286 Ch.8 (Hardware JMP/CALL to TSS selector / Task Gate & IRET with NT=1)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  x86_16.inst.io_ports:
+    kind: instruction
+    variants: [i8086, i8088, i80186, nec_v30, i80286]
+    mode: priv
+    spec: "i8086 Ch.3 (IN/OUT/INS/OUTS hardware port I/O — board-dependent)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  # --- Architectural Behaviors & Generation Quirks ---
+  x86_16.behav.gen_quirks:
+    kind: behavior
+    variants: [i8086, i8088, i80186, nec_v30, i80286]
+    mode: user
+    spec: "ap485 & i80286 App.C (FLAGS[12:15], PUSH SP old vs new, shift CL mod 32, AAD imm8 Intel vs NEC, IDIV -32768/1 8086 vs 186/286)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [int.shift.mask32, int.bcd.aam_aad, ctl.flow.quirks, cpu.186.idiv]
+    verified_hw: []
+
+  x86_16.behav.traps_rm:
+    kind: behavior
+    variants: [i8086, i8088, i80186, nec_v30, i80286]
+    mode: priv
+    spec: "i8086 Ch.2 & i80286 Ch.9 (IVT exceptions: #DE INT 0, #DB TF INT 1, #BP INT 3, #OF INTO INT 4, #BR BOUND INT 5, #UD INT 6)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [trap.rm.de, trap.rm.bp_of_tf, trap.rm.8086_idiv, trap.rm.186_br_ud]
+    verified_hw: []
+
+  x86_16.behav.286_pm_exceptions:
+    kind: behavior
+    variants: [i80286]
+    mode: priv
+    spec: "i80286 Ch.9 (Protected-Mode 286 IDT Interrupt Gates, exact 16-bit error codes for #NP/#SS/#GP, Ring-3 -> Ring-0 stack switch via TSS)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [cpu.286_pm.faults, cpu.286_pm.ring3_gate]
+    verified_hw: []

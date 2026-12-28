@@ -12,7 +12,7 @@ Cross-architecture CPU instruction set exerciser for **emulators** and **real ha
 # 1. Run full test & verification suite (host ASan/UBSan + build + emulators + coverage)
 python3 tools/test_all.py
 
-# 2. Build all targets (Alpha + m88k + MIPS BE/LE + NS32000 + PowerPC/POWER)
+# 2. Build all targets (Alpha + m88k + MIPS BE/LE + NS32000 + PowerPC/POWER + 16-bit x86)
 python3 tools/build.py all
 
 # 3. Run in gxemul / qemu / lemu / mame
@@ -24,6 +24,7 @@ python3 tools/coverage.py report m88k
 python3 tools/coverage.py report mips
 python3 tools/coverage.py report ns32k
 python3 tools/coverage.py report ppc
+python3 tools/coverage.py report x86_16
 ```
 
 ## Running on Real Hardware
@@ -44,6 +45,10 @@ python3 tools/coverage.py report ppc
 - **POWER / PowerPC (RS/6000 POWER1/POWER2, IBM 7011-250 PPC601, PowerMac)**:
   - **Standalone (PowerMac / CHRP / PReP OpenFirmware)**: boot `build/ppc/opcode-gym-ppc-ofw.elf` from OpenFirmware (`boot enet:,opcode-gym-ppc-ofw.elf` or `boot hd:,opcode-gym-ppc-ofw.elf`).
   - **User-mode (AIX on RS/6000 POWER1/POWER2/PPC601, Mac OS X / NetBSD / OpenBSD / Linux/ppc)**: copy `build/ppc/opcode-gym-ppc-posix.c` and run `cc -o opcode-gym opcode-gym-ppc-posix.c && ./opcode-gym` (uses POWER/PowerPC Common Mode and auto-probes POWER1/POWER2/PPC601/classic PowerPC via `SIGILL`).
+- **16-bit x86 (Intel 8086/8088, 80186/80188, NEC V20/V30, Intel 80286 Real & Protected Mode, Intel 8087/80287)**:
+  - **MS-DOS (`opcode-gym-x86_16-dos.exe`)**: copy and run on any DOS PC (auto-detects CPU generation, quirks, and 8087/80287 FPU; outputs via DOS `INT 21h`).
+  - **Standalone PC BIOS floppy (`opcode-gym-x86_16-bios.img`)**: write the 1.44 MB image to a floppy (or USB/Gotek) and boot any PC/XT/AT directly (outputs to COM1 9600-8N1 and CGA/VGA text screen, including full 80286 Protected Mode tests!).
+  - **Headless MAME (`ibm5150`, `m24`, `clxvme186`, `comdesk`, `at`)**: `python3 tools/run.py x86_16` runs `build/x86_16/opcode-gym-x86_16-mame.bin` across all five 16-bit x86 generations (8088, 8086+8087, 80186, NEC V30, and 80286 Real + Protected Mode) without copyrighted ROMs.
 
 ## Target Architectures
 
@@ -54,3 +59,4 @@ python3 tools/coverage.py report ppc
 | MIPS (BE & LE) | Milestone 3 done | `gxemul`, `malta32/64`, `dec-prom` (`.ecoff`/`.elf`), `linux`, `posix.c` | DECstation 3100 (R2000), SGI Indigo (R3000), DECstation 5000/240 |
 | NS32000 | Done | `mame` (PIC `.bin` for `db32016`/`ceres1`/`pc532`), `pc532` (`.bin`/`.elf`), `posix.c` | DB32016 (NS32016), Ceres-1 (NS32032), PC532 (NS32532+NS32381) |
 | POWER / PowerPC | Done | `gxemul`, `prep`, `ofw`, `linux`, `posix.c` | IBM RS/6000 (POWER1/POWER2), IBM 7011-250 (PPC601), PowerMac |
+| 16-bit x86 (`x86_16`) | Done | `mame` (`ibm5150`/`m24`/`clxvme186`/`comdesk`/`at`), `dos.exe` (MZ), `bios.img` (1.44 MB floppy) | IBM PC/XT (8088/8086+8087), 80186, NEC V20/V30, IBM PC/AT (80286 Real + Protected Mode) |

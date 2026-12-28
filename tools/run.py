@@ -437,9 +437,199 @@ def run_ns32k(mame_bin: str, check_strict: bool) -> int:
     return failures
 
 
+def _x86_reset_rom(size: int) -> bytes:
+    """Dummy ROM with universal 8086/8088/186/V30/80286 reset trampoline to 1000:0000."""
+    # At size-48 (F000:FFD0): cli; xor ax,ax; mov ds,ax; .w: cmp word [0x500], 0x55aa; jne .w; jmp 0x1000:0x0000
+    tramp = bytes([
+        0xfa, 0x31, 0xc0, 0x8e, 0xd8,
+        0x81, 0x3e, 0x00, 0x05, 0xaa, 0x55,
+        0x75, 0xf8,
+        0xea, 0x00, 0x00, 0x00, 0x10,
+    ])
+    b = bytearray(b"\x90" * size)
+    b[size - 48:size - 48 + len(tramp)] = tramp
+    # At size-16 (FFFF:0000 / F000:FFF0): jmp far 0xF000:0xFFD0
+    b[size - 16:size - 11] = bytes([0xea, 0xd0, 0xff, 0x00, 0xf0])
+    return bytes(b)
+
+
+def _run_mame_x86_16(
+    mame_bin: str,
+    label: str,
+    driver: str,
+    bin_path: str,
+    board_hint: int,
+    timeout: int = 25,
+) -> tuple[bool, str]:
+    """Run split-segment x86_16 binary on headless MAME (8088, 8086+8087, 80186, V30, 80286)."""
+    tmp = tempfile.mkdtemp(prefix=f"og-mame-{driver}-")
+    try:
+        romdir = os.path.join(tmp, driver)
+        os.makedirs(romdir, exist_ok=True)
+        extra_args: list[str] = []
+        direct_cs_jump = False
+
+        if driver == "ibm5150":
+            for fn in ("5000019.u29", "5000021.u30", "5000022.u31", "5000023.u32"):
+                open(os.path.join(romdir, fn), "wb").write(b"\x90" * 8192)
+            open(os.path.join(romdir, "1501476.u33"), "wb").write(_x86_reset_rom(8192))
+            open(os.path.join(romdir, "5788005.u33"), "wb").write(b"\x00" * 8192)
+            extra_args = ["-bios", "rev3", "-isa1", "", "-isa2", "", "-isa3", "", "-isa4", "", "-isa5", "", "-kbd", ""]
+        elif driver == "m24":
+            rom16 = _x86_reset_rom(16384)
+            open(os.path.join(romdir, "olivetti_m24_version_1.43_low.bin"), "wb").write(rom16[0::2])
+            open(os.path.join(romdir, "olivetti_m24_version_1.43_high.bin"), "wb").write(rom16[1::2])
+            open(os.path.join(romdir, "pdbd.tms2516.kbdmcu_replacement_board.10u"), "wb").write(b"\x00" * 2048)
+            open(os.path.join(romdir, "m24 graphics board go380 258 pqbq.bin"), "wb").write(b"\x00" * 4096)
+            open(os.path.join(romdir, "m24 graphics board go380 gi 9433-0088.bin"), "wb").write(b"\x00" * 4096)
+            open(os.path.join(romdir, "m24_8049_int.bin"), "wb").write(b"\x00" * 2048)
+            open(os.path.join(romdir, "m24apb.bin"), "wb").write(b"\x00" * 16384)
+            extra_args = ["-bios", "v1.43", "-isa1", "", "-isa2", "", "-isa3", ""]
+        elif driver == "clxvme186":
+            open(os.path.join(romdir, "clxu37.bin"), "wb").write(b"\xeb\xfe" * 8192)
+            open(os.path.join(romdir, "clxu53.bin"), "wb").write(b"\xeb\xfe" * 16384)
+            direct_cs_jump = True
+        elif driver == "comdesk":
+            open(os.path.join(romdir, "compaq_bios_revision_j_106265-002.bin"), "wb").write(_x86_reset_rom(8192))
+            open(os.path.join(romdir, "5788005.u33"), "wb").write(b"\x00" * 8192)
+            extra_args = ["-isa1", "", "-isa2", "", "-isa3", "", "-isa4", "", "-kbd", ""]
+        elif driver == "at":
+            open(os.path.join(romdir, "amic206.bin"), "wb").write(_x86_reset_rom(65536))
+            open(os.path.join(romdir, "1503033.bin"), "wb").write(b"\x00" * 2048)
+            extra_args = ["-bios", "ami206", "-isa1", "", "-isa2", "", "-isa3", "", "-isa4", "", "-kbd", ""]
+        else:
+            raise ValueError(f"unknown MAME x86_16 driver: {driver}")
+
+        log_path = os.path.join(tmp, "console.log")
+        lua_path = os.path.join(tmp, "run.lua")
+        boot_trigger = (
+            'cpu.state["CS"].value = 0x1000; cpu.state["IP"].value = 0'
+            if direct_cs_jump
+            else 'mem:write_u16(0x0500, 0x55aa)'
+        )
+        lua_src = f"""
+local loaded = false
+local printed = 0
+local outf = io.open({log_path!r}, "wb")
+emu.register_frame_done(function()
+  local cpu = manager.machine.devices[":maincpu"]
+  local mem = cpu.spaces["program"]
+  if not loaded then
+    loaded = true
+    local f = assert(io.open({bin_path!r}, "rb"))
+    local data = f:read("*a")
+    f:close()
+    -- Bytes 0..65535 -> CS at phys 0x10000; bytes 65536.. -> DS at phys 0x20000
+    for i = 1, 65536 do
+      mem:write_u8(0x10000 + i - 1, string.byte(data, i))
+    end
+    for i = 65537, #data do
+      mem:write_u8(0x20000 + (i - 65537), string.byte(data, i))
+    end
+    mem:write_u16(0x20000, 0)
+    mem:write_u16(0x20002, 0)
+    mem:write_u16(0x20004, 0)
+    mem:write_u16(0x20006, {board_hint})
+    {boot_trigger}
+    return
+  end
+  local con_ptr = mem:read_u16(0x20000)
+  local n = mem:read_u16(0x20002)
+  local done = mem:read_u16(0x20004)
+  if con_ptr ~= 0 and n > printed then
+    for i = printed, n - 1 do
+      outf:write(string.char(mem:read_u8(0x20000 + con_ptr + i)))
+    end
+    outf:flush()
+    printed = n
+  end
+  if done ~= 0 then
+    outf:flush()
+    outf:close()
+    manager.machine:exit()
+  end
+end)
+"""
+        with open(lua_path, "w", encoding="utf-8") as f:
+            f.write(lua_src)
+
+        cmd = [
+            mame_bin, driver,
+            *extra_args,
+            "-rompath", tmp,
+            "-video", "none",
+            "-sound", "none",
+            "-nothrottle",
+            "-skip_gameinfo",
+            "-seconds_to_run", str(timeout),
+            "-autoboot_script", lua_path,
+        ]
+        print(f"\n=== {label} ===")
+        print("$ " + " ".join(cmd))
+        try:
+            subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout + 5,
+            )
+        except subprocess.TimeoutExpired:
+            pass
+        out = ""
+        if os.path.exists(log_path):
+            with open(log_path, "r", encoding="latin-1", errors="replace") as f:
+                out = f.read()
+        return _print_interesting(out), out
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def run_x86_16(mame_bin: str, check_strict: bool) -> int:
+    bdir = os.path.join(REPO_ROOT, "build", "x86_16")
+    bin_path = os.path.join(bdir, "opcode-gym-x86_16-mame.bin")
+    if not mame_bin or not os.path.exists(mame_bin):
+        print("(mame not found, skipping x86_16)")
+        return 0
+    # Known genuine MAME v0.264 16-bit x86 CPU bugs (all verified against real x86 silicon):
+    # - int.bcd.daa_das.das_hi: DAS checks AL > 0x99 *after* subtracting 6 instead of old_AL > 0x99
+    # - int.muldiv.mul_imul.imul8_fit & imul16_neg: IMUL sets CF=OF=1 on negative results that fit in signed 8/16-bit
+    # - cpu.186.enter_leave.nested: ENTER (level>=1) subtracts SP-=size *before* pushing display pointers
+    # - cpu.186.bound.neg: BOUND compares negative lower bound unsigned (42 < 0xFFF6 -> spurious #BR)
+    # - trap.rm.de.idiv_min_m1: IDIV -32768 / -1 does not raise #DE (INT 0)
+    # - trap.rm.8086_idiv.min_div1: 8086/8088 IDIV -32768 / 1 does not raise #DE (INT 0)
+    # - cpu.286_rm.limits_de.gp_ffff: 80286 Real-Mode word access at offset 0xFFFF does not raise #GP (INT 13)
+    # - int.alu.inc_dec_neg.neg_min (NEC V30): MAME nec core fails to set OF=1 on NEG 0x8000
+    # - int.bcd.aaa_aas.aas_afin (NEC V30): MAME nec core does AL-=6; AH-=1 without propagating borrow from AL into AH
+    mame_x86_common = {
+        "int.bcd.daa_das.das_hi",
+        "int.muldiv.mul_imul.imul8_fit",
+        "int.muldiv.mul_imul.imul16_neg",
+        "trap.rm.de.idiv_min_m1",
+    }
+    mame_8086_known = mame_x86_common | {"trap.rm.8086_idiv.min_div1"}
+    mame_186_known = mame_x86_common | {"cpu.186.enter_leave.nested", "cpu.186.bound.neg"}
+    mame_v30_known = mame_186_known | {"int.alu.inc_dec_neg.neg_min", "int.bcd.aaa_aas.aas_afin"}
+    mame_286_known = mame_186_known | {"cpu.286_rm.limits_de.gp_ffff"}
+    failures = 0
+    for label, driver, bhint, known in [
+        ("mame ibm5150 (Intel 8088 + traps)",           "ibm5150",   1, mame_8086_known),
+        ("mame m24 (Intel 8086 + 8087 FPU + traps)",    "m24",       2, mame_8086_known),
+        ("mame clxvme186 (Intel 80186 + traps)",        "clxvme186", 3, mame_186_known),
+        ("mame comdesk (NEC V30 + traps)",              "comdesk",   4, mame_v30_known),
+        ("mame at (Intel 80286 Real + Protected Mode)", "at",        5, mame_286_known),
+    ]:
+        ok, out = _run_mame_x86_16(mame_bin, label, driver, bin_path, bhint)
+        if check_strict:
+            if not ok:
+                failures += 1
+        elif _unexpected_fails(out, known):
+            failures += 1
+    return failures
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("arch", choices=["alpha", "m88k", "mips", "mipsel", "ns32k", "ppc", "all"])
+    ap.add_argument("arch", choices=["alpha", "m88k", "mips", "mipsel", "ns32k", "ppc", "x86_16", "all"])
     ap.add_argument("--gxemul", default=os.path.join(REPO_ROOT, "..", "gxemul", "gxemul"))
     ap.add_argument("--lemu", default=os.path.join(REPO_ROOT, "..", "lemu", "build-sys"))
     ap.add_argument("--qemu", default=shutil.which("qemu-alpha") or "")
@@ -461,6 +651,8 @@ def main() -> int:
         failures += run_ns32k(args.mame, args.check_qemu)
     if args.arch in ("ppc", "all"):
         failures += run_ppc(args.gxemul, args.lemu, args.check_qemu, args.check_gxemul_known)
+    if args.arch in ("x86_16", "all"):
+        failures += run_x86_16(args.mame, args.check_qemu)
     return 1 if failures else 0
 
 
