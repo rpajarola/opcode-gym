@@ -35,6 +35,8 @@ QUIRK_NECV_AAD_BASE10 = 1 << 2
 QUIRK_8086_FLAGS_HI1 = 1 << 3
 QUIRK_8086_IDIV_MIN = 1 << 4
 QUIRK_8086_DE_NEXT_IP = 1 << 5
+QUIRK_8087_IEM = 1 << 6
+QUIRK_8087_PROJ_INF = 1 << 7
 
 # OG_TRAP_* constants (matching core/harness.h)
 OG_TRAP_NONE = 0
@@ -1003,15 +1005,165 @@ def build_x86_16_suite() -> tuple[str, dict]:
     sb.add_group("cpu.necv", CAP_X86_8086 | CAP_X86_NECV, 0, 0, necv_cases)
 
     # =========================================================================
-    # 9. fp.8087 — Intel 8087 / 80287 x87 Floating-Point Unit
+    # 9. fp.8087 — Comprehensive Intel 8087 / 80287 x87 Floating-Point Unit
     # =========================================================================
     fp_cases: list[dict] = []
 
+    # --- 9a. Data Formats: m32 single, m64 double, m80 extended, m16/m32/m64 int, 80-bit packed BCD ---
+    sb.add_thunk("thk_87_m32_cvt", _pro() + [
+        "\tfninit",
+        "\tfld\tdword ptr [si+0]",      # 32-bit float -> 80-bit
+        "\tfstp\tqword ptr [si+24]",    # -> 64-bit double
+        "\tfwait",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_m32_cvt", "fp.8087.data.fld_m32", "x86_16.inst.fpu_8087_data",
+                          _enc_op("fld dword ptr [si]"),
+                          in0=f32_bits(-6.75), exp0=f64_bits(-6.75)))
+
+    sb.add_thunk("thk_87_fstp_m32", _pro() + [
+        "\tfninit",
+        "\tfld\tqword ptr [si+0]",
+        "\tfstp\tdword ptr [si+24]",
+        "\tfwait",
+        "\tmov\tword ptr [si+28], 0", "\tmov\tword ptr [si+30], 0",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_fstp_m32", "fp.8087.data.fstp_m32", "x86_16.inst.fpu_8087_data",
+                          _enc_op("fstp dword ptr [si]"),
+                          in0=f64_bits(13.625), exp0=f32_bits(13.625)))
+
+    # 80-bit extended precision (tbyte ptr): load 1.0 + 2^-60 (exp=0x3fff, mant=0x8000000000000008),
+    # add 2^-60 (exp=0x3fc3, mant=0x8000000000000000) -> mant=0x8000000000000010, exp=0x3fff!
+    sb.add_thunk("thk_87_m80_ext", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\t/* Operand A at [bx+0]: 1.0 + 2^-60 */",
+        "\tmov\tword ptr [bx+0], 0x0008",
+        "\tmov\tword ptr [bx+2], 0x0000",
+        "\tmov\tword ptr [bx+4], 0x0000",
+        "\tmov\tword ptr [bx+6], 0x8000",
+        "\tmov\tword ptr [bx+8], 0x3fff",
+        "\t/* Operand B at [bx+16]: 2^-60 (exp = 16383 - 60 = 0x3fc3) */",
+        "\tmov\tword ptr [bx+16], 0x0000",
+        "\tmov\tword ptr [bx+18], 0x0000",
+        "\tmov\tword ptr [bx+20], 0x0000",
+        "\tmov\tword ptr [bx+22], 0x8000",
+        "\tmov\tword ptr [bx+24], 0x3fc3",
+        "\tfld\ttbyte ptr [bx]",
+        "\tfld\ttbyte ptr [bx+16]",
+        "\tfaddp\tst(1), st(0)",
+        "\tfstp\ttbyte ptr [bx+32]",
+        "\tfwait",
+        "\t/* Return mant_lo16 | (exp16 << 16) | (mant_hi16 << 32) */",
+        "\tmov\tax, [bx+32]",
+        "\tmov\tdx, [bx+40]",
+        "\tmov\tcx, [bx+38]",
+        "\tmov\t[si+24], ax", "\tmov\t[si+26], dx", "\tmov\t[si+28], cx", "\tmov\tword ptr [si+30], 0",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_m80_ext", "fp.8087.data.tbyte_80bit", "x86_16.inst.fpu_8087_data",
+                          _enc_op("fld tbyte ptr [bx]"),
+                          exp0=(0x8000 << 32) | (0x3fff << 16) | 0x0010))
+
+    # FILD / FIST / FISTP across m16, m32, m64
+    sb.add_thunk("thk_87_int_m16_m32_m64", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\tfild\tword ptr [si+0]",      # -30000
+        "\tfild\tdword ptr [si+8]",     # 1000000
+        "\tfaddp\tst(1), st(0)",        # 970000
+        "\tfist\tdword ptr [bx+0]",     # non-popping m32 store
+        "\tfild\tqword ptr [si+16]",    # 1000000000000 (0xe8d4a51000)
+        "\tfaddp\tst(1), st(0)",        # 1000000970000
+        "\tfistp\tqword ptr [si+24]",
+        "\tfwait",
+        "\t/* Check FIST m32 matched 970000 (0x000ecd10) */",
+        "\tcmp\tword ptr [bx+0], 0xcd10", "\tjne\t1f",
+        "\tcmp\tword ptr [bx+2], 0x000e", "\tje\t2f",
+        "1:\tmov\tword ptr [si+24], 0xdead",
+        "2:",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_int_m16_m32_m64", "fp.8087.data.fild_fist_16_32_64", "x86_16.inst.fpu_8087_data",
+                          _enc_op("fild qword ptr [si]"),
+                          in0=(-30000) & 0xffff, in1=1000000, in2=1000000000000,
+                          exp0=1000000970000))
+
+    # 80-bit Packed BCD: FBLD (18-digit positive) -> FISTP m64
+    sb.add_thunk("thk_87_fbld", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\t/* 123456789012345678 in 80-bit packed BCD (LE pairs, sign=0x00) */",
+        "\tmov\tword ptr [bx+0], 0x5678",
+        "\tmov\tword ptr [bx+2], 0x1234",
+        "\tmov\tword ptr [bx+4], 0x7890",
+        "\tmov\tword ptr [bx+6], 0x3456",
+        "\tmov\tword ptr [bx+8], 0x0012",
+        "\tfbld\ttbyte ptr [bx]",
+        "\tfistp\tqword ptr [si+24]",
+        "\tfwait",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_fbld", "fp.8087.data.fbld_18digit", "x86_16.inst.fpu_8087_data",
+                          _enc_op("fbld tbyte ptr [bx]"), exp0=123456789012345678))
+
+    # 80-bit Packed BCD: FILD m32 (-987654321) -> FBSTP tbyte ptr -> verify BCD bytes + sign byte 0x80!
+    sb.add_thunk("thk_87_fbstp", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\tfild\tdword ptr [si+0]",
+        "\tfbstp\ttbyte ptr [bx]",
+        "\tfwait",
+        "\tmov\tax, [bx+0]",            # 0x4321
+        "\tmov\tdx, [bx+2]",            # 0x8765
+        "\tmov\tcl, [bx+4]",            # 0x09
+        "\tmov\tch, [bx+9]",            # 0x80 (negative sign!)
+        "\tmov\t[si+24], ax", "\tmov\t[si+26], dx", "\tmov\t[si+28], cx", "\tmov\tword ptr [si+30], 0",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_fbstp", "fp.8087.data.fbstp_neg", "x86_16.inst.fpu_8087_data",
+                          _enc_op("fbstp tbyte ptr [bx]"),
+                          in0=(-987654321) & 0xffffffff,
+                          exp0=(0x8009 << 32) | 0x87654321))
+
+    # All 7 Built-in ROM Constants: FLDZ, FLD1, FLDPI, FLDL2T, FLDL2E, FLDLG2, FLDLN2
+    for cname, expected_bits in [
+        ("fldz",   0x0000000000000000),
+        ("fld1",   0x3ff0000000000000),
+        ("fldpi",  0x400921fb54442d18),
+        ("fldl2t", 0x400a934f0979a371),
+        ("fldl2e", 0x3ff71547652b82fe),
+        ("fldlg2", 0x3fd34413509f79ff),
+        ("fldln2", 0x3fe62e42fefa39ef),
+    ]:
+        sb.add_thunk(f"thk_87_{cname}", _pro() + [
+            "\tfninit", f"\t{cname}", "\tfstp\tqword ptr [si+24]", "\tfwait",
+        ] + _epi())
+        fp_cases.append(_case(f"thk_87_{cname}", f"fp.8087.const.{cname}", "x86_16.inst.fpu_8087_data",
+                              _enc_op(cname), exp0=expected_bits))
+
+    # Register stack ops: FXCH, FLD st(i), FST st(i), FDECSTP, FINCSTP, FFREE
+    sb.add_thunk("thk_87_stack_ops", _pro() + [
+        "\tfninit",
+        "\tfld1",                       # st(0)=1
+        "\tfld\tqword ptr [si+0]",      # st(0)=10, st(1)=1
+        "\tfxch\tst(1)",                # st(0)=1, st(1)=10
+        "\tfld\tst(1)",                 # st(0)=10, st(1)=1, st(2)=10
+        "\tfaddp\tst(1), st(0)",        # st(0)=11, st(1)=10
+        "\tfsubp\tst(1), st(0)",        # st(0)=10-11 = -1 (Wait: fsubp st(1),st(0) = st(1)-st(0) = -1)
+        "\t/* Now rotate TOP down and back up via FDECSTP/FINCSTP, plus FFREE st(2) */",
+        "\tfdecstp",
+        "\tfincstp",
+        "\tffree\tst(2)",
+        "\tfstp\tqword ptr [si+24]",
+        "\tfwait",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_stack_ops", "fp.8087.data.stack_fxch_rot", "x86_16.inst.fpu_8087_data",
+                          _enc_op("fxch st(1)"), in0=f64_bits(10.0), exp0=f64_bits(-1.0)))
+
+    # --- 9b. Arithmetic: FADD/FSUB/FSUBR/FMUL/FDIV/FDIVR, FI* int-mem ALU, FSQRT/FABS/FCHS, FSCALE, FPREM, FXTRACT ---
     for name, op_asm in [
         ("fadd", "faddp st(1), st(0)"),
         ("fsub", "fsubp st(1), st(0)"),
+        ("fsubr", "fsubrp st(1), st(0)"),
         ("fmul", "fmulp st(1), st(0)"),
         ("fdiv", "fdivp st(1), st(0)"),
+        ("fdivr", "fdivrp st(1), st(0)"),
     ]:
         sb.add_thunk(f"thk_87_{name}", _pro() + [
             "\tfninit",
@@ -1022,20 +1174,47 @@ def build_x86_16_suite() -> tuple[str, dict]:
             "\tfwait",
         ] + _epi())
 
-    fp_cases.append(_case("thk_87_fadd", "fp.8087.arith.fadd", "x86_16.inst.fpu_8087",
+    fp_cases.append(_case("thk_87_fadd", "fp.8087.arith.fadd", "x86_16.inst.fpu_8087_arith",
                           _enc_op("faddp st(1), st(0)"),
                           in0=f64_bits(1.5), in1=f64_bits(2.25), exp0=f64_bits(3.75)))
-    fp_cases.append(_case("thk_87_fsub", "fp.8087.arith.fsub", "x86_16.inst.fpu_8087",
+    fp_cases.append(_case("thk_87_fsub", "fp.8087.arith.fsub", "x86_16.inst.fpu_8087_arith",
                           _enc_op("fsubp st(1), st(0)"),
                           in0=f64_bits(10.0), in1=f64_bits(3.25), exp0=f64_bits(6.75)))
-    fp_cases.append(_case("thk_87_fmul", "fp.8087.arith.fmul", "x86_16.inst.fpu_8087",
+    fp_cases.append(_case("thk_87_fsubr", "fp.8087.arith.fsubr", "x86_16.inst.fpu_8087_arith",
+                          _enc_op("fsubrp st(1), st(0)"),
+                          in0=f64_bits(10.0), in1=f64_bits(3.25), exp0=f64_bits(-6.75)))
+    fp_cases.append(_case("thk_87_fmul", "fp.8087.arith.fmul", "x86_16.inst.fpu_8087_arith",
                           _enc_op("fmulp st(1), st(0)"),
                           in0=f64_bits(-3.5), in1=f64_bits(4.0), exp0=f64_bits(-14.0)))
-    fp_cases.append(_case("thk_87_fdiv", "fp.8087.arith.fdiv", "x86_16.inst.fpu_8087",
+    fp_cases.append(_case("thk_87_fdiv", "fp.8087.arith.fdiv", "x86_16.inst.fpu_8087_arith",
                           _enc_op("fdivp st(1), st(0)"),
                           in0=f64_bits(22.0), in1=f64_bits(8.0), exp0=f64_bits(2.75)))
+    fp_cases.append(_case("thk_87_fdivr", "fp.8087.arith.fdivr", "x86_16.inst.fpu_8087_arith",
+                          _enc_op("fdivrp st(1), st(0)"),
+                          in0=f64_bits(8.0), in1=f64_bits(22.0), exp0=f64_bits(2.75)))
 
-    # FSQRT, FABS, FCHS, FSCALE, FPREM
+    # Integer-memory ALU: FIADD, FISUB, FISUBR, FIMUL, FIDIV, FIDIVR
+    sb.add_thunk("thk_87_fi_alu", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tmov\tword ptr [bx+0], 10",
+        "\tmov\tword ptr [bx+2], 4",
+        "\tmov\tword ptr [bx+4], 3",
+        "\tmov\tword ptr [bx+6], 36",
+        "\tfninit",
+        "\tfld1",                       # 1
+        "\tfiadd\tword ptr [bx+0]",     # 11
+        "\tfisub\tword ptr [bx+2]",     # 7
+        "\tfisubr\tword ptr [bx+0]",    # 10 - 7 = 3
+        "\tfimul\tword ptr [bx+2]",     # 12
+        "\tfidiv\tword ptr [bx+4]",     # 4
+        "\tfidivr\tword ptr [bx+6]",    # 36 / 4 = 9
+        "\tfstp\tqword ptr [si+24]",
+        "\tfwait",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_fi_alu", "fp.8087.arith.fi_mem_alu", "x86_16.inst.fpu_8087_arith",
+                          _enc_op("fiadd word ptr [bx]"), exp0=f64_bits(9.0)))
+
+    # FSQRT, FABS, FCHS
     sb.add_thunk("thk_87_unary", _pro() + [
         "\tfninit",
         "\tfld\tqword ptr [si+0]",      # -9.0
@@ -1045,34 +1224,79 @@ def build_x86_16_suite() -> tuple[str, dict]:
         "\tfstp\tqword ptr [si+24]",
         "\tfwait",
     ] + _epi())
-    fp_cases.append(_case("thk_87_unary", "fp.8087.arith.sqrt_abs_chs", "x86_16.inst.fpu_8087",
+    fp_cases.append(_case("thk_87_unary", "fp.8087.arith.sqrt_abs_chs", "x86_16.inst.fpu_8087_arith",
                           _enc_op("fsqrt"), in0=f64_bits(-9.0), exp0=f64_bits(-3.0)))
 
-    sb.add_thunk("thk_87_scale_prem", _pro() + [
+    # FSCALE (positive & negative exponent)
+    sb.add_thunk("thk_87_scale", _pro() + [
         "\tfninit",
-        "\tfld\tqword ptr [si+8]",      # st(1) = scale (3.0)
-        "\tfld\tqword ptr [si+0]",      # st(0) = 1.5 -> 1.5 * 2^3 = 12.0
+        "\tfld\tqword ptr [si+8]",      # st(1) = scale
+        "\tfld\tqword ptr [si+0]",      # st(0) = value
         "\tfscale",
         "\tfstp\tqword ptr [si+24]",
         "\tfstp\tst(0)",
         "\tfwait",
     ] + _epi())
-    fp_cases.append(_case("thk_87_scale_prem", "fp.8087.arith.fscale", "x86_16.inst.fpu_8087",
+    fp_cases.append(_case("thk_87_scale", "fp.8087.arith.fscale_pos", "x86_16.inst.fpu_8087_arith",
                           _enc_op("fscale"), in0=f64_bits(1.5), in1=f64_bits(3.0), exp0=f64_bits(12.0)))
+    fp_cases.append(_case("thk_87_scale", "fp.8087.arith.fscale_neg", "x86_16.inst.fpu_8087_arith",
+                          _enc_op("fscale"), in0=f64_bits(12.0), in1=f64_bits(-2.0), exp0=f64_bits(3.0)))
 
-    # FILD / FISTP / FLD1 / FLDZ / FLD m32 -> FSTP m64
-    sb.add_thunk("thk_87_cvt", _pro() + [
+    # FPREM: exact remainder (17.5 mod 5.0 = 2.5, q=3 -> C2=0, C0=0, C3=1, C1=1 -> SW&0x4700 = 0x4200)
+    sb.add_thunk("thk_87_fprem_exact", _pro() + [
+        "\tmov\tbx, [si+40]",
         "\tfninit",
-        "\tfild\tdword ptr [si+0]",     # -12345
-        "\tfld1",
-        "\tfaddp\tst(1), st(0)",        # -12344.0
-        "\tfstp\tqword ptr [si+24]",
+        "\tfld\tqword ptr [si+8]",      # st(1) = 5.0
+        "\tfld\tqword ptr [si+0]",      # st(0) = 17.5
+        "\tfprem",
+        "\tfnstsw\t[bx]",
+        "\tfadd\tst(0), st(0)",         # 2.5 * 2 = 5 (integer check!)
+        "\tfistp\tword ptr [bx+2]",
+        "\tfstp\tst(0)",
         "\tfwait",
-    ] + _epi())
-    fp_cases.append(_case("thk_87_cvt", "fp.8087.cvt_const.fild_fld1", "x86_16.inst.fpu_8087",
-                          _enc_op("fild dword ptr [si]"), in0=(-12345) & 0xffffffff, exp0=f64_bits(-12344.0)))
+        "\tmov\tax, [bx+2]",            # 5
+        "\tmov\tdx, [bx]",
+        "\tand\tdx, 0x4700",            # 0x4200 (C3=1, C1=1, C2=0, C0=0)
+    ] + _ret_u32("ax", "dx") + _epi())
+    fp_cases.append(_case("thk_87_fprem_exact", "fp.8087.arith.fprem_exact", "x86_16.inst.fpu_8087_arith",
+                          _enc_op("fprem"), in0=f64_bits(17.5), in1=f64_bits(5.0),
+                          exp0=(0x4200 << 16) | 5))
 
-    # FCOMPP condition codes (C3=bit14, C2=bit10, C0=bit8 -> mask 0x4500)
+    # FPREM incomplete reduction (2^70 mod 3.0 -> exp diff >= 64 -> C2 = 1!)
+    sb.add_thunk("thk_87_fprem_incomp", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\tfld\tqword ptr [si+8]",      # st(1) = 3.0
+        "\tfld\tqword ptr [si+0]",      # st(0) = 2^70
+        "\tfprem",
+        "\tfnstsw\t[bx]",
+        "\tfstp\tst(0)", "\tfstp\tst(0)",
+        "\tfwait",
+        "\tmov\tax, [bx]",
+        "\tand\tax, 0x0400",            # C2 = 1 (incomplete!)
+        "\txor\tdx, dx",
+    ] + _ret_u32("ax", "dx") + _epi())
+    fp_cases.append(_case("thk_87_fprem_incomp", "fp.8087.arith.fprem_c2", "x86_16.inst.fpu_8087_arith",
+                          _enc_op("fprem"), in0=f64_bits(float(1 << 70)), in1=f64_bits(3.0),
+                          exp0=0x0400))
+
+    # FXTRACT: 12.0 = 1.5 * 2^3 -> st(0)=1.5 (x2=3), st(1)=3.0
+    sb.add_thunk("thk_87_fxtract", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\tfld\tqword ptr [si+0]",      # 12.0
+        "\tfxtract",                    # st(0)=1.5, st(1)=3.0
+        "\tfadd\tst(0), st(0)",         # 3.0
+        "\tfistp\tword ptr [bx+0]",     # 3 (2 * mantissa)
+        "\tfistp\tword ptr [bx+2]",     # 3 (exponent)
+        "\tfwait",
+        "\tmov\tax, [bx+0]",
+        "\tmov\tdx, [bx+2]",
+    ] + _ret_u32("ax", "dx") + _epi())
+    fp_cases.append(_case("thk_87_fxtract", "fp.8087.arith.fxtract", "x86_16.inst.fpu_8087_arith",
+                          _enc_op("fxtract"), in0=f64_bits(12.0), exp0=(3 << 16) | 3))
+
+    # --- 9c. Comparisons, Classification (FTST/FICOMP/FXAM), Rounding, Precision & 8087 Quirks ---
     sb.add_thunk("thk_87_cmp", _pro() + [
         "\tmov\tbx, [si+40]",
         "\tfninit",
@@ -1085,18 +1309,75 @@ def build_x86_16_suite() -> tuple[str, dict]:
         "\tand\tax, 0x4500",
         "\txor\tdx, dx",
     ] + _ret_u32("ax", "dx") + _epi())
-    fp_cases.append(_case("thk_87_cmp", "fp.8087.cmp_rc.gt", "x86_16.inst.fpu_8087",
+    fp_cases.append(_case("thk_87_cmp", "fp.8087.cmp_ctl.gt", "x86_16.inst.fpu_8087_cmp_ctl",
                           _enc_op("fcompp"), in0=f64_bits(3.0), in1=f64_bits(2.0), exp0=0x0000))
-    fp_cases.append(_case("thk_87_cmp", "fp.8087.cmp_rc.lt", "x86_16.inst.fpu_8087",
+    fp_cases.append(_case("thk_87_cmp", "fp.8087.cmp_ctl.lt", "x86_16.inst.fpu_8087_cmp_ctl",
                           _enc_op("fcompp"), in0=f64_bits(1.0), in1=f64_bits(2.0), exp0=0x0100))
-    fp_cases.append(_case("thk_87_cmp", "fp.8087.cmp_rc.eq", "x86_16.inst.fpu_8087",
+    fp_cases.append(_case("thk_87_cmp", "fp.8087.cmp_ctl.eq", "x86_16.inst.fpu_8087_cmp_ctl",
                           _enc_op("fcompp"), in0=f64_bits(2.0), in1=f64_bits(2.0), exp0=0x4000))
+    fp_cases.append(_case("thk_87_cmp", "fp.8087.cmp_ctl.unord_nan", "x86_16.inst.fpu_8087_cmp_ctl",
+                          _enc_op("fcompp"), in0=0x7ff8000000000000, in1=f64_bits(1.0), exp0=0x4500))
 
-    # All 4 x87 rounding modes (CW bits 10..11: 0=RN, 1=RD, 2=RU, 3=RZ) on FRNDINT(-2.5)
+    # FTST & FICOMP
+    sb.add_thunk("thk_87_ftst_ficomp", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tmov\tword ptr [bx+8], 5",
+        "\tfninit",
+        "\tfld\tqword ptr [si+0]",      # -2.5
+        "\tftst",                       # < 0 -> C0=1 (0x0100)
+        "\tfnstsw\t[bx+0]",
+        "\tficomp\tword ptr [bx+8]",    # -2.5 < 5 -> C0=1 (0x0100)
+        "\tfnstsw\t[bx+2]",
+        "\tfwait",
+        "\tmov\tax, [bx+0]", "\tand\tax, 0x4500",
+        "\tmov\tdx, [bx+2]", "\tand\tdx, 0x4500",
+    ] + _ret_u32("ax", "dx") + _epi())
+    fp_cases.append(_case("thk_87_ftst_ficomp", "fp.8087.cmp_ctl.ftst_ficomp", "x86_16.inst.fpu_8087_cmp_ctl",
+                          _enc_op("ftst"), in0=f64_bits(-2.5), exp0=(0x0100 << 16) | 0x0100))
+
+    # FXAM across +normal, -normal, +0.0, -0.0, +Inf, -Inf, +NaN, empty
+    sb.add_thunk("thk_87_fxam", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\tfld\tqword ptr [si+0]",
+        "\tfxam",
+        "\tfnstsw\t[bx]",
+        "\tfstp\tst(0)",
+        "\tfwait",
+        "\tmov\tax, [bx]",
+        "\tand\tax, 0x4700",
+        "\txor\tdx, dx",
+    ] + _ret_u32("ax", "dx") + _epi())
+    for tag, bits, exp in [
+        ("pnorm", f64_bits(3.5),        0x0400),
+        ("nnorm", f64_bits(-3.5),       0x0600),
+        ("pzero", 0x0000000000000000,   0x4000),
+        ("nzero", 0x8000000000000000,   0x4200),
+        ("pinf",  0x7ff0000000000000,   0x0500),
+        ("ninf",  0xfff0000000000000,   0x0700),
+        ("pnan",  0x7ff8000000000000,   0x0100),
+    ]:
+        fp_cases.append(_case("thk_87_fxam", f"fp.8087.cmp_ctl.fxam_{tag}", "x86_16.inst.fpu_8087_cmp_ctl",
+                              _enc_op("fxam"), in0=bits, exp0=exp))
+
+    sb.add_thunk("thk_87_fxam_empty", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\tfxam",
+        "\tfnstsw\t[bx]",
+        "\tfwait",
+        "\tmov\tax, [bx]",
+        "\tand\tax, 0x4500",            # C3=1, C2=0, C0=1 -> 0x4100 (empty!)
+        "\txor\tdx, dx",
+    ] + _ret_u32("ax", "dx") + _epi())
+    fp_cases.append(_case("thk_87_fxam_empty", "fp.8087.cmp_ctl.fxam_empty", "x86_16.inst.fpu_8087_cmp_ctl",
+                          _enc_op("fxam"), exp0=0x4100))
+
+    # All 4 x87 rounding modes (CW bits 10..11) on FRNDINT(-2.5) and FRNDINT(+2.5)
     sb.add_thunk("thk_87_rc", _pro() + [
         "\tmov\tbx, [si+40]",
         "\tfninit",
-        "\tmov\tax, [si+8]",            # CW with RC bits
+        "\tmov\tax, [si+8]",
         "\tmov\t[bx], ax",
         "\tfldcw\t[bx]",
         "\tfld\tqword ptr [si+0]",
@@ -1106,30 +1387,270 @@ def build_x86_16_suite() -> tuple[str, dict]:
         "\tmov\tax, [bx+2]",
         "\txor\tdx, dx",
     ] + _ret_u32("ax", "dx") + _epi())
-    for tag, rc, exp in [
-        ("rn", 0x037f, (-2) & 0xffff),  # -2.5 -> -2 (nearest even)
-        ("rd", 0x077f, (-3) & 0xffff),  # -2.5 -> -3 (floor)
-        ("ru", 0x0b7f, (-2) & 0xffff),  # -2.5 -> -2 (ceil)
-        ("rz", 0x0f7f, (-2) & 0xffff),  # -2.5 -> -2 (trunc)
+    for tag, val, rc, exp in [
+        ("rn_n", -2.5, 0x037f, (-2) & 0xffff),
+        ("rd_n", -2.5, 0x077f, (-3) & 0xffff),
+        ("ru_n", -2.5, 0x0b7f, (-2) & 0xffff),
+        ("rz_n", -2.5, 0x0f7f, (-2) & 0xffff),
+        ("rd_p",  2.5, 0x077f, 2),
+        ("ru_p",  2.5, 0x0b7f, 3),
     ]:
-        fp_cases.append(_case("thk_87_rc", f"fp.8087.cmp_rc.rc_{tag}", "x86_16.inst.fpu_8087",
-                              _enc_op("frndint"), in0=f64_bits(-2.5), in1=rc, exp0=exp))
+        fp_cases.append(_case("thk_87_rc", f"fp.8087.cmp_ctl.rc_{tag}", "x86_16.inst.fpu_8087_cmp_ctl",
+                              _enc_op("frndint"), in0=f64_bits(val), in1=rc, exp0=exp))
 
-    # Transcendental: FYL2X (1.0 * log2(8.0) = 3.0)
+    # Precision Control (CW bits 8..9 PC): 1.0 + 2^-30 under PC=0 (24-bit) -> 1.0 vs PC=2 (53-bit) -> 1.0+2^-30
+    sb.add_thunk("thk_87_pc", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\tmov\tax, [si+16]",           # CW
+        "\tmov\t[bx], ax",
+        "\tfldcw\t[bx]",
+        "\tfld\tqword ptr [si+0]",      # 1.0
+        "\tfld\tqword ptr [si+8]",      # 2^-30
+        "\tfaddp\tst(1), st(0)",
+        "\tfstp\tqword ptr [si+24]",
+        "\tfwait",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_pc", "fp.8087.cmp_ctl.pc24", "x86_16.inst.fpu_8087_cmp_ctl",
+                          _enc_op("fldcw [bx]"),
+                          in0=f64_bits(1.0), in1=f64_bits(2.0 ** -30), in2=0x007f,
+                          exp0=f64_bits(1.0)))
+    fp_cases.append(_case("thk_87_pc", "fp.8087.cmp_ctl.pc53", "x86_16.inst.fpu_8087_cmp_ctl",
+                          _enc_op("fldcw [bx]"),
+                          in0=f64_bits(1.0), in1=f64_bits(2.0 ** -30), in2=0x027f,
+                          exp0=f64_bits(1.0 + 2.0 ** -30)))
+
+    # 8087/287 Infinity Control (CW bit 12 IC): IC=0 projective (-Inf == +Inf on 8087/287, < on 387+);
+    # IC=1 affine (-Inf < +Inf on ALL x87!)
+    sb.add_thunk("thk_87_inf_ctl", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\tmov\tax, [si+0]",            # CW (0x037f IC=0 or 0x137f IC=1)
+        "\tmov\t[bx], ax",
+        "\tfldcw\t[bx]",
+        "\tfld1", "\tfldz", "\tfdivp\tst(1), st(0)",  # +Inf
+        "\tfld\tst(0)", "\tfchs",                      # st(0)=-Inf, st(1)=+Inf
+        "\tfcompp",
+        "\tfnstsw\t[bx]",
+        "\tfwait",
+        "\tmov\tax, [bx]",
+        "\tand\tax, 0x4500",
+        "\txor\tdx, dx",
+    ] + _ret_u32("ax", "dx") + _epi())
+    fp_cases.append(_case("thk_87_inf_ctl", "fp.8087.cmp_ctl.ic_proj_quirk", "x86_16.inst.fpu_8087_cmp_ctl",
+                          _enc_op("fcompp"), in0=0x037f,
+                          exp0=0x0100, quirk_mask=QUIRK_8087_PROJ_INF, quirk_exp0=0x4000))
+    fp_cases.append(_case("thk_87_inf_ctl", "fp.8087.cmp_ctl.ic_affine", "x86_16.inst.fpu_8087_cmp_ctl",
+                          _enc_op("fcompp"), in0=0x137f, exp0=0x0100))
+
+    # 8087 FNDISI/FNENI IEM quirk: sets CW bit 7 (0x0080) on 8087, NOP (0) on 80287+
+    sb.add_thunk("thk_87_iem", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\tfndisi",
+        "\tfnstcw\t[bx+0]",
+        "\tfneni",
+        "\tfnstcw\t[bx+2]",
+        "\tfwait",
+        "\tmov\tax, [bx+0]", "\tand\tax, 0x0080",
+        "\tmov\tdx, [bx+2]", "\tand\tdx, 0x0080",
+    ] + _ret_u32("ax", "dx") + _epi())
+    fp_cases.append(_case("thk_87_iem", "fp.8087.cmp_ctl.iem_quirk", "x86_16.inst.fpu_8087_cmp_ctl",
+                          _enc_op("fndisi"),
+                          exp0=0x0000, quirk_mask=QUIRK_8087_IEM, quirk_exp0=0x0080))
+
+    # --- 9d. All 5 Original 8087 Transcendentals: F2XM1, FYL2X, FYL2XP1, FPTAN, FPATAN ---
+    sb.add_thunk("thk_87_f2xm1", _pro() + [
+        "\tfninit",
+        "\tfld\tqword ptr [si+8]",      # scale (2^30)
+        "\tfld\tqword ptr [si+0]",      # x in [0, 0.5]
+        "\tf2xm1",
+        "\tfscale",
+        "\tfrndint",
+        "\tfistp\tdword ptr [si+24]",
+        "\tfstp\tst(0)",
+        "\tfwait",
+        "\tmov\tword ptr [si+28], 0", "\tmov\tword ptr [si+30], 0",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_f2xm1", "fp.8087.trans.f2xm1_0", "x86_16.inst.fpu_8087_trans",
+                          _enc_op("f2xm1"), in0=f64_bits(0.0), in1=f64_bits(30.0), exp0=0))
+    fp_cases.append(_case("thk_87_f2xm1", "fp.8087.trans.f2xm1_half", "x86_16.inst.fpu_8087_trans",
+                          _enc_op("f2xm1"), in0=f64_bits(0.5), in1=f64_bits(30.0), exp0=444758426))
+
     sb.add_thunk("thk_87_fyl2x", _pro() + [
         "\tfninit",
-        "\tfld1",                       # st(1) = y = 1.0
-        "\tfld\tqword ptr [si+0]",      # st(0) = x = 8.0
-        "\tfyl2x",                      # 1.0 * log2(8.0) = 3.0
+        "\tfld\tqword ptr [si+8]",      # st(1) = y
+        "\tfld\tqword ptr [si+0]",      # st(0) = x
+        "\tfyl2x",
         "\tfrndint",
         "\tfistp\tword ptr [si+24]",
         "\tfwait",
         "\tmov\tword ptr [si+26], 0", "\tmov\tword ptr [si+28], 0", "\tmov\tword ptr [si+30], 0",
     ] + _epi())
-    fp_cases.append(_case("thk_87_fyl2x", "fp.8087.trans.fyl2x", "x86_16.inst.fpu_8087",
-                          _enc_op("fyl2x"), in0=f64_bits(8.0), exp0=3))
+    fp_cases.append(_case("thk_87_fyl2x", "fp.8087.trans.fyl2x_pos", "x86_16.inst.fpu_8087_trans",
+                          _enc_op("fyl2x"), in0=f64_bits(8.0), in1=f64_bits(1.0), exp0=3))
+    fp_cases.append(_case("thk_87_fyl2x", "fp.8087.trans.fyl2x_neg", "x86_16.inst.fpu_8087_trans",
+                          _enc_op("fyl2x"), in0=f64_bits(0.25), in1=f64_bits(2.5), exp0=(-5) & 0xffff))
+
+    sb.add_thunk("thk_87_fyl2xp1", _pro() + [
+        "\tfninit",
+        "\tfld\tqword ptr [si+16]",     # st(2) = scale (30.0)
+        "\tfld\tqword ptr [si+8]",      # st(1) = y (1.0)
+        "\tfld\tqword ptr [si+0]",      # st(0) = x (0.25)
+        "\tfyl2xp1",                    # st(0) = y*log2(x+1), st(1) = 30.0
+        "\tfscale",
+        "\tfrndint",
+        "\tfistp\tdword ptr [si+24]",
+        "\tfstp\tst(0)",
+        "\tfwait",
+        "\tmov\tword ptr [si+28], 0", "\tmov\tword ptr [si+30], 0",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_fyl2xp1", "fp.8087.trans.fyl2xp1", "x86_16.inst.fpu_8087_trans",
+                          _enc_op("fyl2xp1"), in0=f64_bits(0.25), in1=f64_bits(1.0), in2=f64_bits(30.0),
+                          exp0=345667660))
+
+    # FPTAN(pi/4): pushes y then x -> FDIVP st(1), st(0) gives tan(pi/4) = 1.0 on 8087, 287, AND 387+!
+    sb.add_thunk("thk_87_fptan", _pro() + [
+        "\tfninit",
+        "\tfld\tqword ptr [si+0]",      # st(1) = -2.0
+        "\tfldpi",                      # st(0) = pi
+        "\tfscale",                     # pi/4
+        "\tfptan",                      # st(0)=x, st(1)=y (y/x = tan(pi/4) = 1.0)
+        "\tfdivp\tst(1), st(0)",        # st(0) = 1.0, st(1) = -2.0
+        "\tfstp\tst(1)",                # st(0) = 1.0
+        "\tfld\tqword ptr [si+8]",      # 28.0
+        "\tfxch\tst(1)",                # st(0)=1.0, st(1)=28.0
+        "\tfscale",                     # 2^28
+        "\tfrndint",
+        "\tfistp\tdword ptr [si+24]",
+        "\tfstp\tst(0)",
+        "\tfwait",
+        "\tmov\tword ptr [si+28], 0", "\tmov\tword ptr [si+30], 0",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_fptan", "fp.8087.trans.fptan_pi4", "x86_16.inst.fpu_8087_trans",
+                          _enc_op("fptan"), in0=f64_bits(-2.0), in1=f64_bits(28.0), exp0=268435456))
+
+    # FPATAN(1.0 / 1.0) = pi/4
+    sb.add_thunk("thk_87_fpatan", _pro() + [
+        "\tfninit",
+        "\tfld\tqword ptr [si+0]",      # st(2) = 30.0
+        "\tfld1",                       # st(1) = y = 1.0
+        "\tfld1",                       # st(0) = x = 1.0
+        "\tfpatan",                     # st(0) = pi/4, st(1) = 30.0
+        "\tfscale",
+        "\tfrndint",
+        "\tfistp\tdword ptr [si+24]",
+        "\tfstp\tst(0)",
+        "\tfwait",
+        "\tmov\tword ptr [si+28], 0", "\tmov\tword ptr [si+30], 0",
+    ] + _epi())
+    fp_cases.append(_case("thk_87_fpatan", "fp.8087.trans.fpatan_1_1", "x86_16.inst.fpu_8087_trans",
+                          _enc_op("fpatan"), in0=f64_bits(30.0), exp0=843314857))
+
+    # --- 9e. Masked Exception Sticky Flags (IE/ZE/OE/UE/PE), Stack Overflow, FNCLEX, FNSTENV, FNSAVE/FRSTOR ---
+    sb.add_thunk("thk_87_exc_flags", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\txor\tdx, dx",
+        "\t/* 1. ZE (0x04): 1.0 / 0.0 */",
+        "\tfninit", "\tfld1", "\tfldz", "\tfdivp\tst(1), st(0)",
+        "\tfnstsw\t[bx]", "\tfwait",
+        "\ttest\tword ptr [bx], 0x0004", "\tjz\t1f", "\tor\tdx, 1",
+        "1:\t/* 2. FNCLEX clears SW[5:0] */",
+        "\tfnclex", "\tfnstsw\t[bx]", "\tfwait",
+        "\ttest\tword ptr [bx], 0x003f", "\tjnz\t2f", "\tor\tdx, 2",
+        "2:\t/* 3. IE (0x01): 0.0 / 0.0 */",
+        "\tfninit", "\tfldz", "\tfldz", "\tfdivp\tst(1), st(0)",
+        "\tfnstsw\t[bx]", "\tfwait",
+        "\ttest\tword ptr [bx], 0x0001", "\tjz\t3f", "\tor\tdx, 4",
+        "3:\t/* 4. PE (0x20): 1.0 / 3.0 */",
+        "\tfninit", "\tmov\tword ptr [bx+8], 3", "\tfld1", "\tfidiv\tword ptr [bx+8]",
+        "\tfnstsw\t[bx]", "\tfwait",
+        "\ttest\tword ptr [bx], 0x0020", "\tjz\t4f", "\tor\tdx, 8",
+        "4:\t/* 5. OE (0x08): FSCALE(1.0, 20000.0) */",
+        "\tfninit", "\tfld\tqword ptr [si+0]", "\tfld1", "\tfscale",
+        "\tfnstsw\t[bx]", "\tfwait",
+        "\ttest\tword ptr [bx], 0x0008", "\tjz\t5f", "\tor\tdx, 16",
+        "5:\t/* 6. UE (0x10): FSCALE(1.0, -20000.0) */",
+        "\tfninit", "\tfld\tqword ptr [si+8]", "\tfld1", "\tfscale",
+        "\tfnstsw\t[bx]", "\tfwait",
+        "\ttest\tword ptr [bx], 0x0010", "\tjz\t6f", "\tor\tdx, 32",
+        "6:\t/* 7. Stack overflow (9 pushes -> IE bit 0 set!) */",
+        "\tfninit",
+        "\tmov\tcx, 9",
+        "7:\tfld1", "\tloop\t7b",
+        "\tfnstsw\t[bx]", "\tfwait",
+        "\ttest\tword ptr [bx], 0x0001", "\tjz\t8f", "\tor\tdx, 64",
+        "8:\tfninit",
+        "\tmov\tax, dx", "\txor\tdx, dx",
+    ] + _ret_u32("ax", "dx") + _epi())
+    fp_cases.append(_case("thk_87_exc_flags", "fp.8087.env_exc.sticky_flags", "x86_16.inst.fpu_8087_env_exc",
+                          _enc_op("fnclex"), in0=f64_bits(20000.0), in1=f64_bits(-20000.0), exp0=0x7f))
+
+    # FNSTENV (14-byte Real-Mode env): verify TW=0xFFFF empty, then push 2 values -> TOP=6 (0x3000) & TW=0x0FFF!
+    sb.add_thunk("thk_87_fnstenv", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\tfnstenv\t[bx]",
+        "\tfwait",
+        "\tmov\tax, [bx+4]",            # TW empty = 0xffff
+        "\tfld1", "\tfld1",
+        "\tfnstenv\t[bx+16]",
+        "\tfwait",
+        "\tmov\tdx, [bx+20]",           # TW with regs 6,7 valid = 0x0fff
+        "\tmov\tcx, [bx+18]",           # SW: TOP=6 -> (SW & 0x3800) == 0x3000
+        "\tand\tcx, 0x3800",
+        "\tcmp\tcx, 0x3000", "\tje\t1f",
+        "\txor\tdx, dx",
+        "1:\tfninit",
+    ] + _ret_u32("ax", "dx") + _epi())
+    fp_cases.append(_case("thk_87_fnstenv", "fp.8087.env_exc.fnstenv_tw", "x86_16.inst.fpu_8087_env_exc",
+                          _enc_op("fnstenv [bx]"), exp0=(0x0fff << 16) | 0xffff))
+
+    # FNSAVE / FRSTOR (94-byte full state): save custom CW=0x077f + stack {3.5, 7.25}, clobber, restore & sum!
+    sb.add_thunk("thk_87_fnsave_frstor", _pro() + [
+        "\tmov\tbx, [si+40]",
+        "\tfninit",
+        "\tmov\tword ptr [bx+120], 0x077f",
+        "\tfldcw\t[bx+120]",
+        "\tfld\tqword ptr [si+0]",      # 3.5
+        "\tfld\tqword ptr [si+8]",      # 7.25
+        "\tfnsave\t[bx]",               # saves 94 bytes AND re-initializes FPU!
+        "\tfwait",
+        "\t/* Clobber FPU completely */",
+        "\tfldz", "\tfldz", "\tfldz",
+        "\t/* Restore exact saved state */",
+        "\tfrstor\t[bx]",
+        "\tfnstcw\t[bx+122]",           # must be 0x077f!
+        "\tfaddp\tst(1), st(0)",        # 3.5 + 7.25 = 10.75
+        "\tfadd\tst(0), st(0)",         # 21.5
+        "\tfadd\tst(0), st(0)",         # 43.0
+        "\tfistp\tword ptr [bx+124]",   # 43
+        "\tfwait",
+        "\tmov\tax, [bx+124]",          # 43
+        "\tmov\tdx, [bx+122]",          # 0x077f
+        "\tand\tdx, 0x0fff",
+        "\tfninit",
+    ] + _ret_u32("ax", "dx") + _epi())
+    fp_cases.append(_case("thk_87_fnsave_frstor", "fp.8087.env_exc.fnsave_frstor", "x86_16.inst.fpu_8087_env_exc",
+                          _enc_op("fnsave [bx]"), in0=f64_bits(3.5), in1=f64_bits(7.25),
+                          exp0=(0x077f << 16) | 43))
 
     sb.add_group("fp.8087", CAP_X86_8086 | CAP_X86_FPU, 0, 0, fp_cases)
+
+    # 9f. Intel 80287-specific extensions (FNSTSW AX & FNSETPM)
+    sb.add_thunk("thk_287_fstsw_ax", _pro() + [
+        "\tfninit",
+        "\tfld1", "\tfld1", "\tfcompp",
+        "\tfnstsw\tax",
+        "\tand\tax, 0x4500",            # 0x4000 (equal!)
+        "\tfnsetpm",                    # NOP on 387+, sets PM on 287
+        "\tfninit",
+        "\txor\tdx, dx",
+    ] + _ret_u32("ax", "dx") + _epi())
+    sb.add_group("fp.287", CAP_X86_8086 | CAP_X86_287, 0, 0, [
+        _case("thk_287_fstsw_ax", "fp.287.ext.fnstsw_ax", "x86_16.inst.fpu_287",
+              _enc_op("fnstsw ax"), exp0=0x4000),
+    ])
 
     # =========================================================================
     # 10. trap.rm — Real-Mode IVT Exceptions (#DE, #DB, #BP, #OF, #BR, #UD)

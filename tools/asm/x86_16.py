@@ -1008,10 +1008,11 @@ class X86_16Assembler:
             return with_seg(o) + bytes([0x0f, op2]) + self._encode_modrm(0, o), br_wide
 
         # --- 8087 / 80287 x87 FPU Instructions ---
-        if m in ("fnstcw", "fstcw", "fldcw", "fnstsw", "fstsw", "fnstenv", "fstenv", "fldenv"):
+        if m in ("fnstcw", "fstcw", "fldcw", "fnstsw", "fstsw",
+                 "fnstenv", "fstenv", "fldenv", "fnsave", "fsave", "frstor"):
             ops = parse_all()
             o = ops[0]
-            need_wait = not m.startswith("fn") and m not in ("fldcw", "fldenv")
+            need_wait = not m.startswith("fn") and m not in ("fldcw", "fldenv", "frstor")
             wp = b"\x9b" if need_wait else b""
             if m in ("fnstsw", "fstsw") and o.kind == "r16" and o.reg == 0:
                 return bytes(pre) + wp + bytes([0xdf, 0xe0]), br_wide
@@ -1019,9 +1020,37 @@ class X86_16Assembler:
                 "fldcw": (0xd9, 5), "fnstcw": (0xd9, 7), "fstcw": (0xd9, 7),
                 "fnstsw": (0xdd, 7), "fstsw": (0xdd, 7),
                 "fldenv": (0xd9, 4), "fnstenv": (0xd9, 6), "fstenv": (0xd9, 6),
+                "frstor": (0xdd, 4), "fnsave": (0xdd, 6), "fsave": (0xdd, 6),
             }
             opb, ext = tbl[m]
             return with_seg(o) + wp + bytes([opb]) + self._encode_modrm(ext, o), br_wide
+
+        if m in ("fbld", "fbstp"):
+            ops = parse_all()
+            o = ops[0]
+            if o.kind != "mem":
+                raise ValueError(f"{m} expects memory operand")
+            ext = 4 if m == "fbld" else 6
+            return with_seg(o) + bytes([0xdf]) + self._encode_modrm(ext, o), br_wide
+
+        if m == "ffree":
+            ops = parse_all()
+            o = ops[0]
+            if o.kind != "st":
+                raise ValueError(f"ffree expects st(i): {raw_ops}")
+            return bytes(pre) + bytes([0xdd, 0xc0 + o.reg]), br_wide
+
+        if m in ("fiadd", "fimul", "ficom", "ficomp", "fisub", "fisubr", "fidiv", "fidivr"):
+            ops = parse_all()
+            o = ops[0]
+            if o.kind != "mem" or o.size not in (2, 4):
+                raise ValueError(f"{m} expects word/dword ptr [mem]: {raw_ops}")
+            ext = {
+                "fiadd": 0, "fimul": 1, "ficom": 2, "ficomp": 3,
+                "fisub": 4, "fisubr": 5, "fidiv": 6, "fidivr": 7,
+            }[m]
+            opb = 0xde if o.size == 2 else 0xda
+            return with_seg(o) + bytes([opb]) + self._encode_modrm(ext, o), br_wide
 
         if m in ("fld", "fst", "fstp"):
             ops = parse_all()

@@ -82,13 +82,58 @@ items:
     verified_hw: []
 
   # --- Intel 8087 / 80287 x87 FPU ---
-  x86_16.inst.fpu_8087:
+  x86_16.inst.fpu_8087_data:
     kind: instruction
     variants: [i8087, i80287]
     mode: user
-    spec: "i8086 Supp. & i80286 Supp. (FNINIT/CW/SW, FLD/FSTP m32/64/80, FILD/FISTP, FADD/FSUB/FMUL/FDIV/FSQRT/FABS/FCHS/FRNDINT/FSCALE/FPREM, FCOM/FTST/FXAM, 4 RC rounding modes, F2XM1/FYL2X/FPATAN)"
+    spec: "i8086 Supp. & i80286 Supp. (FLD/FST/FSTP m32/m64/tbyte 80-bit, FILD/FIST/FISTP m16/m32/m64, FBLD/FBSTP 80-bit packed BCD, all 7 ROM constants, FXCH/FFREE/FDECSTP/FINCSTP)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.8087.data, fp.8087.const]
+    verified_hw: []
+
+  x86_16.inst.fpu_8087_arith:
+    kind: instruction
+    variants: [i8087, i80287]
+    mode: user
+    spec: "i8086 Supp. & i80286 Supp. (FADD/FSUB/FSUBR/FMUL/FDIV/FDIVR, FI* int-mem ALU, FSQRT/FABS/FCHS, FSCALE, FPREM complete & C2 incomplete, FXTRACT)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.8087.arith]
+    verified_hw: []
+
+  x86_16.inst.fpu_8087_cmp_ctl:
+    kind: instruction
+    variants: [i8087, i80287]
+    mode: user
+    spec: "i8086 Supp. & i80286 Supp. (FCOMPP ordered/NaN, FTST, FICOMP, FXAM all classes, 4 RC rounding modes, PC 24/53-bit precision control, IC projective vs affine infinity, 8087 FNDISI/FNENI IEM quirk)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.8087.cmp_ctl]
+    verified_hw: []
+
+  x86_16.inst.fpu_8087_trans:
+    kind: instruction
+    variants: [i8087, i80287]
+    mode: user
+    spec: "i8086 Supp. & i80286 Supp. (All 5 original 8087 transcendentals: F2XM1, FYL2X, FYL2XP1, FPTAN, FPATAN)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.8087.trans]
+    verified_hw: []
+
+  x86_16.inst.fpu_8087_env_exc:
+    kind: instruction
+    variants: [i8087, i80287]
+    mode: user
+    spec: "i8086 Supp. & i80286 Supp. (Masked sticky exception flags IE/ZE/OE/UE/PE, stack overflow IE, FNCLEX, FNSTENV Tag Word & TOP, FNSAVE/FRSTOR 94-byte full state)"
     coverage: { normal: tested, edge: tested, trap: untested }
-    tests: [fp.8087.arith, fp.8087.cvt_const, fp.8087.cmp_rc, fp.8087.trans]
+    tests: [fp.8087.env_exc]
+    verified_hw: []
+
+  x86_16.inst.fpu_287:
+    kind: instruction
+    variants: [i80287]
+    mode: user
+    spec: "i80286 Supp. (80287 extensions: FNSTSW AX and FNSETPM)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.287.ext]
     verified_hw: []
 
   # --- Intel 80286 Real Mode System & Traps ---

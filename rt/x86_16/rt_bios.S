@@ -337,7 +337,11 @@ rt_detect:
 	je	1f
 	or	si, 0x001a
 	mov	word ptr [di+16], 0x0286
-	mov	dx, offset str_b_286
+	pushf; mov ax, 0x7000; push ax; popf; pushf; pop ax; popf
+	test	ax, 0x7000
+	jz	10f
+	mov	word ptr [di+16], 0x0386
+10:	mov	dx, offset str_b_286
 	jmp	3f
 1:	or	bx, 0x002a
 	mov	ax, 1; mov cl, 32; shl ax, cl
@@ -369,6 +373,14 @@ rt_detect:
 	cmp	ax, 0x003f
 	jne	4f
 	or	si, 0x0020
+	fninit; fndisi; fnstcw [_og_fpu_tmp]; fwait
+	test	word ptr [_og_fpu_tmp], 0x0080
+	jz	31f
+	or	bx, 0x0040
+31:	cmp	word ptr [di+16], 0x0386
+	je	32f
+	or	bx, 0x0080
+32:	fninit
 	test	si, 0x0008
 	jz	4f
 	or	si, 0x0040

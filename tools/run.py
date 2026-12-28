@@ -600,6 +600,8 @@ def run_x86_16(mame_bin: str, check_strict: bool) -> int:
     # - cpu.286_rm.limits_de.gp_ffff: 80286 Real-Mode word access at offset 0xFFFF does not raise #GP (INT 13)
     # - int.alu.inc_dec_neg.neg_min (NEC V30): MAME nec core fails to set OF=1 on NEG 0x8000
     # - int.bcd.aaa_aas.aas_afin (NEC V30): MAME nec core does AL-=6; AH-=1 without propagating borrow from AL into AH
+    # - fp.8087.cmp_ctl.ic_proj_quirk (i8087): MAME i8087 ignores CW.IC=0 projective infinity (always affine like 387+)
+    # - fp.8087.env_exc.fnsave_frstor (i8087): MAME i8087 FNSAVE writes 0x0000 for CW/SW/TW header instead of FPU env
     mame_x86_common = {
         "int.bcd.daa_das.das_hi",
         "int.muldiv.mul_imul.imul8_fit",
@@ -607,13 +609,17 @@ def run_x86_16(mame_bin: str, check_strict: bool) -> int:
         "trap.rm.de.idiv_min_m1",
     }
     mame_8086_known = mame_x86_common | {"trap.rm.8086_idiv.min_div1"}
+    mame_8087_known = mame_8086_known | {
+        "fp.8087.cmp_ctl.ic_proj_quirk",
+        "fp.8087.env_exc.fnsave_frstor",
+    }
     mame_186_known = mame_x86_common | {"cpu.186.enter_leave.nested", "cpu.186.bound.neg"}
     mame_v30_known = mame_186_known | {"int.alu.inc_dec_neg.neg_min", "int.bcd.aaa_aas.aas_afin"}
     mame_286_known = mame_186_known | {"cpu.286_rm.limits_de.gp_ffff"}
     failures = 0
     for label, driver, bhint, known in [
         ("mame ibm5150 (Intel 8088 + traps)",           "ibm5150",   1, mame_8086_known),
-        ("mame m24 (Intel 8086 + 8087 FPU + traps)",    "m24",       2, mame_8086_known),
+        ("mame m24 (Intel 8086 + 8087 FPU + traps)",    "m24",       2, mame_8087_known),
         ("mame clxvme186 (Intel 80186 + traps)",        "clxvme186", 3, mame_186_known),
         ("mame comdesk (NEC V30 + traps)",              "comdesk",   4, mame_v30_known),
         ("mame at (Intel 80286 Real + Protected Mode)", "at",        5, mame_286_known),

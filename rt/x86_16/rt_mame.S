@@ -547,9 +547,24 @@ rt_detect:
 	cmp	ax, 0xf000
 	je	.Ldet_pre286
 
-	/* 80286 (or 386+): check if IOPL/NT bits 12..14 stay 0 (286 Real Mode) */
+	/* 80286 vs 386+: try setting FLAGS bits 12..14 (0x7000) in Real Mode!
+	 * On 80286 Real Mode they stay 0; on 386+ they stick non-zero. */
+	pushf
+	mov	ax, 0x7000
+	push	ax
+	popf
+	pushf
+	pop	ax
+	popf
+	test	ax, 0x7000
+	jnz	.Ldet_386plus
 	or	si, 0x001a		/* CAP_X86_186(2) | CAP_X86_286(8) | CAP_X86_286_PM(0x10) */
 	mov	word ptr [di+16], 0x0286
+	mov	dx, offset str_cpu_286
+	jmp	.Ldet_fpu
+.Ldet_386plus:
+	or	si, 0x001a
+	mov	word ptr [di+16], 0x0386
 	mov	dx, offset str_cpu_286
 	jmp	.Ldet_fpu
 
@@ -604,7 +619,22 @@ rt_detect:
 	cmp	ax, 0x003f
 	jne	.Ldet_no_fpu
 	or	si, 0x0020		/* CAP_X86_FPU */
-	test	si, 0x0008		/* 80286 -> assume 80287 */
+	/* Probe 8087 IEM bit (FNDISI sets CW bit 7 on 8087, NOP on 80287+) */
+	fninit
+	fndisi
+	fnstcw	[_og_fpu_tmp]
+	fwait
+	test	word ptr [_og_fpu_tmp], 0x0080
+	jz	.Ldet_fpu_inf
+	or	bx, 0x0040		/* QUIRK_8087_IEM */
+.Ldet_fpu_inf:
+	/* 8087 and 80287 (CPU <= 80286) architecturally use projective infinity at reset (IC=0) */
+	cmp	word ptr [di+16], 0x0386
+	je	.Ldet_fpu_done
+	or	bx, 0x0080		/* QUIRK_8087_PROJ_INF */
+.Ldet_fpu_done:
+	fninit
+	test	si, 0x0008		/* 80286 -> 80287 */
 	jz	.Ldet_8087_name
 	or	si, 0x0040		/* CAP_X86_287 */
 	jmp	.Ldet_no_fpu

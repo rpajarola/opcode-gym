@@ -265,10 +265,20 @@ rt_detect:
 	cmp	ax, 0xf000
 	je	.Ld_pre286
 
-	/* 80286+ under DOS: no CAP_X86_286_PM (stay in DOS Real Mode) */
+	/* 80286 vs 386+ under DOS: no CAP_X86_286_PM (stay in DOS Real Mode) */
+	pushf
+	mov	ax, 0x7000
+	push	ax
+	popf
+	pushf
+	pop	ax
+	popf
 	or	si, 0x000a		/* CAP_X86_186 | CAP_X86_286 */
 	mov	word ptr [di+16], 0x0286
-	mov	dx, offset str_d_286
+	test	ax, 0x7000
+	jz	1f
+	mov	word ptr [di+16], 0x0386
+1:	mov	dx, offset str_d_286
 	jmp	.Ld_fpu
 
 .Ld_pre286:
@@ -311,10 +321,23 @@ rt_detect:
 	and	ax, 0x103f
 	cmp	ax, 0x003f
 	jne	.Ld_nofpu
-	or	si, 0x0020
+	or	si, 0x0020		/* CAP_X86_FPU */
+	fninit
+	fndisi
+	fnstcw	[_og_fpu_tmp]
+	fwait
+	test	word ptr [_og_fpu_tmp], 0x0080
+	jz	.Ld_fpu_inf
+	or	bx, 0x0040		/* QUIRK_8087_IEM */
+.Ld_fpu_inf:
+	cmp	word ptr [di+16], 0x0386
+	je	.Ld_fpu_done
+	or	bx, 0x0080		/* QUIRK_8087_PROJ_INF */
+.Ld_fpu_done:
+	fninit
 	test	si, 0x0008
 	jz	.Ld_nofpu
-	or	si, 0x0040
+	or	si, 0x0040		/* CAP_X86_287 */
 .Ld_nofpu:
 	mov	[di+0], si
 	mov	[di+8], bx
