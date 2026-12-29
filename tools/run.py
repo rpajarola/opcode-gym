@@ -711,13 +711,12 @@ def run_sparc(mame_bin: str, check_strict: bool) -> int:
     rom_path = os.path.join(bdir, "opcode-gym-sparc-mame.bin")
     failures = 0
 
-    # Known genuine QEMU 8.2.2 SPARC SDIVcc bugs (verified via -d in_asm,cpu):
-    # - qemu-sparc (32-bit V8): SDIVcc with negative divisor (e.g. -2^31 / -1 or -10 / -2)
-    #   incorrectly returns 0 (Z=1) instead of 0x7fffffff (V=1) / 5.
-    # - qemu-sparc32plus (64-bit V9): SDIVcc on negative dividend (-7 / 3)
-    #   incorrectly saturates to 0x7fffffff (V=1) instead of returning -2 (0xfffffffe).
+    # Known genuine QEMU 8.2.2 SPARC bugs (verified via -d in_asm,cpu & Oracle SPARC manual):
+    # - qemu-sparc (32-bit V8): SDIVcc with negative divisor returns 0 (Z=1) instead of 0x7fffffff (V=1)
+    # - qemu-sparc32plus (64-bit V9): SDIVcc on negative dividend (-7/3) saturates to 0x7fffffff (V=1)
+    # - qemu-sparc32plus/sparc64 VIS 2: BSHUFFLE reverses the 8 destination bytes; EDGE8N(2,5) omits right-mask AND
     qemu_sparc32_known = {"cpu.v8.div_sat.sdiv_ovf_pos"}
-    qemu_sparc32p_known = {"cpu.v8.div_sat.sdiv_neg"}
+    qemu_sparc32p_known = {"cpu.v8.div_sat.sdiv_neg", "cpu.vis2.bshuffle.0", "cpu.vis2.edge8n.0"}
 
     qemu_sparc = shutil.which("qemu-sparc") or ""
     if qemu_sparc and os.path.exists(elf_path):
@@ -725,6 +724,7 @@ def run_sparc(mame_bin: str, check_strict: bool) -> int:
             ("qemu-sparc (SPARC V7: MicroSPARC -mul,-div,-fsmuld)", "TI MicroSparc I,-mul,-div,-fsmuld", set()),
             ("qemu-sparc (SPARC V8: TI MicroSPARC I, no FSMULD)",   "TI MicroSparc I", qemu_sparc32_known),
             ("qemu-sparc (SPARC V8: TI SuperSPARC II)",             "TI SuperSparc II", qemu_sparc32_known),
+            ("qemu-sparc (SPARC V8e: LEON3 + CASA + Quad FPU)",     "LEON3", qemu_sparc32_known),
         ]:
             ok, out = run_cmd(label, [qemu_sparc, "-cpu", cpu_arg, elf_path], timeout=30)
             if check_strict:
@@ -735,7 +735,11 @@ def run_sparc(mame_bin: str, check_strict: bool) -> int:
 
     qemu_sparc32p = shutil.which("qemu-sparc32plus") or ""
     if qemu_sparc32p and os.path.exists(elf_path):
-        ok, out = run_cmd("qemu-sparc32plus (UltraSPARC V8+ / V9)", [qemu_sparc32p, elf_path], timeout=30)
+        ok, out = run_cmd(
+            "qemu-sparc32plus (UltraSPARC III V8+ / VIS 1+2 / Quad)",
+            [qemu_sparc32p, "-cpu", "Sun UltraSparc III,+float128", elf_path],
+            timeout=30,
+        )
         if check_strict:
             if not ok:
                 failures += 1
@@ -762,9 +766,36 @@ def run_sparc(mame_bin: str, check_strict: bool) -> int:
     return failures
 
 
+def run_sparc64(check_strict: bool) -> int:
+    bdir = os.path.join(REPO_ROOT, "build", "sparc64")
+    elf_path = os.path.join(bdir, "opcode-gym-sparc64-linux.elf")
+    qemu_s64 = shutil.which("qemu-sparc64") or ""
+    if not qemu_s64 or not os.path.exists(elf_path):
+        print("(qemu-sparc64 not found, skipping sparc64)")
+        return 0
+    # Known genuine QEMU 8.2.2 VIS 2 bugs (Oracle SPARC 2011 p.122 & p.147):
+    # - cpu64.vis2.bshuffle.0: BSHUFFLE reverses the 8 destination bytes
+    # - cpu64.vis2.edge8n.0: EDGE8N(2, 5) omits right-mask AND (returns 0x3f instead of 0x3c)
+    vis2_known = {"cpu64.vis2.bshuffle.0", "cpu64.vis2.edge8n.0"}
+    failures = 0
+    for label, cpu_arg, known in [
+        ("qemu-sparc64 (TI UltraSPARC I, VIS 1 only)",          "TI UltraSparc I,-vis2", set()),
+        ("qemu-sparc64 (Sun UltraSPARC III, VIS 1+2 + Quad)",   "Sun UltraSparc III,+float128", vis2_known),
+        ("qemu-sparc64 (Fujitsu SPARC64 V, VIS 1+2)",           "Fujitsu Sparc64 V", vis2_known),
+        ("qemu-sparc64 (Sun UltraSPARC T1 Niagara, VIS 1+2)",   "Sun UltraSparc T1", vis2_known),
+    ]:
+        ok, out = run_cmd(label, [qemu_s64, "-cpu", cpu_arg, elf_path], timeout=30)
+        if check_strict:
+            if not ok:
+                failures += 1
+        elif _unexpected_fails(out, known):
+            failures += 1
+    return failures
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("arch", choices=["alpha", "m88k", "mips", "mipsel", "ns32k", "ppc", "sparc", "x86_16", "all"])
+    ap.add_argument("arch", choices=["alpha", "m88k", "mips", "mipsel", "ns32k", "ppc", "sparc", "sparc64", "x86_16", "all"])
     ap.add_argument("--gxemul", default=os.path.join(REPO_ROOT, "..", "gxemul", "gxemul"))
     ap.add_argument("--lemu", default=os.path.join(REPO_ROOT, "..", "lemu", "build-sys"))
     ap.add_argument("--qemu", default=shutil.which("qemu-alpha") or "")
@@ -788,6 +819,8 @@ def main() -> int:
         failures += run_ppc(args.gxemul, args.lemu, args.check_qemu, args.check_gxemul_known)
     if args.arch in ("sparc", "all"):
         failures += run_sparc(args.mame, args.check_qemu)
+    if args.arch in ("sparc64", "all"):
+        failures += run_sparc64(args.check_qemu)
     if args.arch in ("x86_16", "all"):
         failures += run_x86_16(args.mame, args.check_qemu)
     return 1 if failures else 0

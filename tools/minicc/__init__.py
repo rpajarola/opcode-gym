@@ -13,6 +13,7 @@ from tools.minicc.backend_mips import compile_mips
 from tools.minicc.backend_ns32k import compile_ns32k
 from tools.minicc.backend_ppc import compile_ppc
 from tools.minicc.backend_sparc import compile_sparc
+from tools.minicc.backend_sparc64 import compile_sparc64
 from tools.minicc.backend_x86_16 import compile_x86_16
 
 
@@ -26,6 +27,7 @@ ARCH_PTR_SIZE = {
     "ppc": 4,
     "ppc64": 8,
     "sparc": 4,
+    "sparc64": 8,
     "x86_16": 2,
 }
 
@@ -50,6 +52,8 @@ def compile_file(path: str, arch: str = "alpha", defines: dict[str, str] | None 
         return compile_ppc(ir)
     if arch == "sparc":
         return compile_sparc(ir)
+    if arch == "sparc64":
+        return compile_sparc64(ir)
     if arch == "x86_16":
         return compile_x86_16(ir)
     raise ValueError(f"unsupported minicc target architecture: {arch}")

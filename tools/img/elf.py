@@ -16,6 +16,7 @@ EM_88K = 5
 EM_NS32K = 97
 EM_SPARC = 2
 EM_SPARC32PLUS = 18
+EM_SPARCV9 = 43
 
 
 def build_elf64(

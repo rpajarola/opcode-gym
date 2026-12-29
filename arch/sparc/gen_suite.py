@@ -41,6 +41,11 @@ CAP_SPARC_V8_FSQRT = 1 << 4
 CAP_SPARC_V9 = 1 << 5
 CAP_SPARC_TRAPS = 1 << 6
 CAP_SPARC_SUP = 1 << 7
+CAP_SPARC_SPARCLITE = 1 << 8
+CAP_SPARC_LEON3 = 1 << 9
+CAP_SPARC_VIS1 = 1 << 10
+CAP_SPARC_VIS2 = 1 << 11
+CAP_SPARC_FPU_QUAD = 1 << 12
 
 # OG_TRAP_* constants (matching core/harness.h)
 OG_TRAP_NONE = 0
@@ -963,6 +968,197 @@ def build_sparc_suite() -> tuple[str, dict]:
                           _enc("fxtod %f0, %f2"), in0=0x0000000500000000, exp0=0x0000000500000000))
 
     sb.add_group("cpu.v9", CAP_SPARC_V7 | CAP_SPARC_FPU | CAP_SPARC_V9, 0, 0, v9_cases)
+
+    # =========================================================================
+    # 11b. cpu.sparclite — Fujitsu SPARClite MB8693x (SCAN, DIVScc)
+    # =========================================================================
+    sb.add_thunk("thk_slite_scan", [
+        "\tld\t[%o0 + 4], %g1",
+        "\tld\t[%o0 + 12], %g2",
+        "\tscan\t%g1, %g2, %g3",
+    ] + _store_u32("%g3") + ["\tretl", "\tnop"])
+    sb.add_thunk("thk_slite_divscc", [
+        "\tld\t[%o0 + 0], %g1",        # initial Y
+        "\tld\t[%o0 + 4], %g2",        # dividend lo
+        "\tld\t[%o0 + 12], %g5",       # divisor
+        "\twr\t%g1, 0, %y", "\tnop; nop; nop",
+        "\tandcc\t%g0, %g0, %g0",       # N=0, V=0 -> true sign = 0 (+)
+        "\tdivscc\t%g2, %g5, %g3",
+        "\trd\t%y, %g4",
+    ] + _store_u64("%g4", "%g3") + ["\tretl", "\tnop"])
+    sb.add_group("cpu.sparclite", CAP_SPARC_V7 | CAP_SPARC_SPARCLITE, 0, 0, [
+        _case("thk_slite_scan", "cpu.sparclite.scan.0", "sparc.inst.sparclite",
+              _enc("scan %g1, %g2, %g3"), in0=0x00080000, in1=0, exp0=12),
+        _case("thk_slite_divscc", "cpu.sparclite.divscc.0", "sparc.inst.sparclite",
+              _enc("divscc %g2, %g5, %g3"), in0=0x00000005_80000000, in1=3,
+              exp0=(0x00000008 << 32) | 0x00000008),  # (5<<1|1) - 3 = 8
+    ])
+
+    # =========================================================================
+    # 11c. cpu.leon3 — LEON3 SPARC V8e (CASA ASI 10 User Data)
+    # =========================================================================
+    sb.add_thunk("thk_leon3_casa", [
+        "\tld\t[%o0 + 44], %g1",
+        "\tset\t0x12345678, %g2",
+        "\tst\t%g2, [%g1]",
+        "\tset\t0x87654321, %g3",
+        "\tcasa\t[%g1] 10, %g2, %g3",   # hit: g3=0x12345678, mem=0x87654321
+        "\tset\t0xdeadbeef, %g2",
+        "\tset\t0x11111111, %g4",
+        "\tcasa\t[%g1] 10, %g2, %g4",   # miss: g4=0x87654321, mem unchanged
+    ] + _store_u64("%g4", "%g3") + ["\tretl", "\tnop"])
+    sb.add_group("cpu.leon3", CAP_SPARC_V7 | CAP_SPARC_LEON3, 0, 0, [
+        _case("thk_leon3_casa", "cpu.leon3.casa.0", "sparc.inst.leon3",
+              _enc("casa [%g1] 10, %g2, %g3"), exp0=(0x87654321 << 32) | 0x12345678),
+    ])
+
+    # =========================================================================
+    # 11d. fp.quad — 128-bit IEEE 754 Quad-Precision FPU
+    # =========================================================================
+    # Arithmetic + 113-bit significand precision check: (1.0q + 2^-70q) - 1.0q == 2^-70q!
+    sb.add_thunk("thk_fp_quad_arith", [
+        "\tldd\t[%o0 + 0], %f0",       # a (double)
+        "\tldd\t[%o0 + 8], %f2",       # b (double)
+        "\tfdtoq\t%f0, %f4",
+        "\tfdtoq\t%f2, %f8",
+        "\tfaddq\t%f4, %f8, %f12",      # a + b in 128-bit quad
+        "\tfsubq\t%f12, %f4, %f12",     # (a + b) - a == b ONLY with > 70-bit significand!
+        "\tfqtod\t%f12, %f0",
+        "\tstd\t%f0, [%o0 + 24]",
+        "\tretl", "\tnop",
+    ])
+    sb.add_thunk("thk_fp_quad_muldiv_sqrt", [
+        "\tldd\t[%o0 + 0], %f0",       # 9.0
+        "\tldd\t[%o0 + 8], %f2",       # 4.0
+        "\tfdtoq\t%f0, %f4",
+        "\tfdtoq\t%f2, %f8",
+        "\tfmulq\t%f4, %f8, %f12",      # 36.0q
+        "\tfsqrtq\t%f12, %f12",         # 6.0q
+        "\tfdivq\t%f12, %f8, %f12",     # 1.5q
+        "\tfqtod\t%f12, %f0",
+        "\tstd\t%f0, [%o0 + 24]",
+        "\tretl", "\tnop",
+    ])
+    sb.add_thunk("thk_fp_quad_cmp", [
+        "\tldd\t[%o0 + 0], %f0",
+        "\tldd\t[%o0 + 8], %f2",
+        "\tfdtoq\t%f0, %f4",
+        "\tfdtoq\t%f2, %f8",
+        "\tfcmpq\t%f4, %f8", "\tnop",
+        "\tmov\t0, %g3",
+        "\tfbe\t1f; nop; ba 2f; nop", "1:\tor %g3, 1, %g3",
+        "2:\tfbl\t3f; nop; ba 4f; nop", "3:\tor %g3, 2, %g3",
+        "4:\tfbg\t5f; nop; ba 6f; nop", "5:\tor %g3, 4, %g3",
+        "6:\tfbu\t7f; nop; ba 8f; nop", "7:\tor %g3, 8, %g3",
+        "8:",
+    ] + _store_u32("%g3") + ["\tretl", "\tnop"])
+    sb.add_group("fp.quad", CAP_SPARC_V7 | CAP_SPARC_FPU | CAP_SPARC_FPU_QUAD, 0, 0, [
+        _case("thk_fp_quad_arith", "fp.quad.arith.prec113", "sparc.inst.fpu_quad",
+              _enc("faddq %f4, %f8, %f12"),
+              in0=f64_bits(1.0), in1=f64_bits(2.0 ** -70), exp0=f64_bits(2.0 ** -70)),
+        _case("thk_fp_quad_muldiv_sqrt", "fp.quad.arith.muldiv_sqrt", "sparc.inst.fpu_quad",
+              _enc("fsqrtq %f12, %f12"),
+              in0=f64_bits(9.0), in1=f64_bits(4.0), exp0=f64_bits(1.5)),
+        _case("thk_fp_quad_cmp", "fp.quad.cmp.lt", "sparc.inst.fpu_quad",
+              _enc("fcmpq %f4, %f8"), in0=f64_bits(1.5), in1=f64_bits(2.5), exp0=2),
+        _case("thk_fp_quad_cmp", "fp.quad.cmp.unord", "sparc.inst.fpu_quad",
+              _enc("fcmpq %f4, %f8"), in0=0x7ff8000000000000, in1=f64_bits(1.0), exp0=8),
+    ])
+
+    # =========================================================================
+    # 11e. cpu.vis1 — UltraSPARC VIS 1 SIMD
+    # =========================================================================
+    sb.add_thunk("thk_vis1_logic", [
+        "\tldd\t[%o0 + 0], %f0",
+        "\tldd\t[%o0 + 8], %f2",
+        "\tfzero\t%f4",
+        "\tfone\t%f6",
+        "\tfand\t%f0, %f2, %f8",
+        "\tfor\t%f8, %f4, %f8",
+        "\tfxor\t%f8, %f6, %f8",        # ~(a & b)
+        "\tfnot1\t%f8, %f8",            # (a & b)
+        "\tstd\t%f8, [%o0 + 24]",
+        "\tretl", "\tnop",
+    ])
+    sb.add_thunk("thk_vis1_padd_sub", [
+        "\tldd\t[%o0 + 0], %f0",
+        "\tldd\t[%o0 + 8], %f2",
+        "\tfpadd16\t%f0, %f2, %f4",     # 4 x 16-bit wrapping lanes!
+        "\tfpsub32\t%f4, %f2, %f6",     # 2 x 32-bit lanes!
+        "\tstd\t%f6, [%o0 + 24]",
+        "\tretl", "\tnop",
+    ])
+    sb.add_thunk("thk_vis1_merge_align", [
+        "\tldd\t[%o0 + 0], %f0",       # 0x01020304_05060708
+        "\tldd\t[%o0 + 8], %f2",       # 0x090a0b0c_0d0e0f10
+        "\tmov\t3, %g1",
+        "\talignaddr\t%g1, %g0, %g2",   # GSR.align = 3, g2 = 0
+        "\tfaligndata\t%f0, %f2, %f4",  # bytes [3..10] = 0x04050607_08090a0b!
+        "\tstd\t%f4, [%o0 + 24]",
+        "\tretl", "\tnop",
+    ])
+    sb.add_thunk("thk_vis1_cmp_pdist", [
+        "\tldd\t[%o0 + 0], %f0",       # lanes: 0x0010, 0x0005, 0x0020, 0x0005
+        "\tldd\t[%o0 + 8], %f2",       # lanes: 0x0008, 0x0005, 0x0030, 0x0005
+        "\tfcmpgt16\t%f0, %f2, %g3",    # lane 3(bit3): 16>8(1), lane 2: 5>5(0), lane 1: 32>48(0), lane 0: 5>5(0) -> 8
+        "\tfcmpeq16\t%f0, %f2, %g4",    # lane 2(bit2) & lane 0(bit0) -> 5
+        "\tfzero\t%f4",
+        "\tpdist\t%f0, %f2, %f4",       # |16-8| + |32-48| = 8 + 16 = 24 (0x18)!
+        "\tld\t[%o0 + 44], %g1",
+        "\tstd\t%f4, [%g1]",
+        "\tld\t[%g1 + 4], %g5",         # 24
+        "\tsll\t%g3, 16, %g3",
+        "\tsll\t%g4, 8, %g4",
+        "\tor\t%g3, %g4, %g3",
+        "\tor\t%g3, %g5, %g3",          # 0x00080518
+    ] + _store_u32("%g3") + ["\tretl", "\tnop"])
+
+    # FPADD16(0xffff_0001_7fff_0002, 0x0002_0003_0001_0004) = 0x0001_0004_8000_0006
+    # FPSUB32(0x00010004_80000006, 0x00020003_00010004) = 0xffff0001_7fff0002
+    sb.add_group("cpu.vis1", CAP_SPARC_V7 | CAP_SPARC_FPU | CAP_SPARC_VIS1, 0, 0, [
+        _case("thk_vis1_logic", "cpu.vis1.logic.0", "sparc.inst.vis",
+              _enc("fand %f0, %f2, %f8"),
+              in0=0xf0f0a5a512345678, in1=0x0ff0ff00ffff00ff,
+              exp0=0xf0f0a5a512345678 & 0x0ff0ff00ffff00ff),
+        _case("thk_vis1_padd_sub", "cpu.vis1.padd_sub.0", "sparc.inst.vis",
+              _enc("fpadd16 %f0, %f2, %f4"),
+              in0=0xffff00017fff0002, in1=0x0002000300010004,
+              exp0=0xffff00017fff0002),
+        _case("thk_vis1_merge_align", "cpu.vis1.align.0", "sparc.inst.vis",
+              _enc("faligndata %f0, %f2, %f4"),
+              in0=0x0102030405060708, in1=0x090a0b0c0d0e0f10,
+              exp0=0x0405060708090a0b),
+        _case("thk_vis1_cmp_pdist", "cpu.vis1.cmp_pdist.0", "sparc.inst.vis",
+              _enc("pdist %f0, %f2, %f4"),
+              in0=0x0010000500200005, in1=0x0008000500300005,
+              exp0=0x00080518),
+    ])
+
+    # =========================================================================
+    # 11f. cpu.vis2 — UltraSPARC III+ VIS 2 (BMASK / BSHUFFLE / EDGE8N)
+    # =========================================================================
+    sb.add_thunk("thk_vis2_bshuffle", [
+        "\tldd\t[%o0 + 0], %f0",       # 0x01020304_05060708 (bytes 0..7)
+        "\tldd\t[%o0 + 8], %f2",       # 0x11121314_15161718 (bytes 8..15)
+        "\tld\t[%o0 + 20], %g1",       # mask 0x0f1e2d3c -> pick bytes 0,15,1,14,2,13,3,12!
+        "\tbmask\t%g1, %g0, %g2",
+        "\tbshuffle\t%f0, %f2, %f4",
+        "\tstd\t%f4, [%o0 + 24]",
+        "\tretl", "\tnop",
+    ])
+    sb.add_thunk("thk_vis2_edge", [
+        "\tmov\t2, %g1",
+        "\tmov\t5, %g2",
+        "\tedge8n\t%g1, %g2, %g3",      # bits for bytes 2..5 (MSB=byte 0) -> 0x3c!
+    ] + _store_u32("%g3") + ["\tretl", "\tnop"])
+    sb.add_group("cpu.vis2", CAP_SPARC_V7 | CAP_SPARC_FPU | CAP_SPARC_VIS2, 0, 0, [
+        _case("thk_vis2_bshuffle", "cpu.vis2.bshuffle.0", "sparc.inst.vis",
+              _enc("bshuffle %f0, %f2, %f4"),
+              in0=0x0102030405060708, in1=0x1112131415161718, in2=0x0f1e2d3c,
+              exp0=0x0118021703160415),
+        _case("thk_vis2_edge", "cpu.vis2.edge8n.0", "sparc.inst.vis",
+              _enc("edge8n %g1, %g2, %g3"), exp0=0x3c),
+    ])
 
     # =========================================================================
     # 12. trap.user — Illegal opcode, Unaligned LD, TADDccTV tag overflow

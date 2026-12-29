@@ -131,6 +131,35 @@ VECTORS = [
     ("fmovse %icc, %f0, %f2",        0x85a86020),
     ("fstox %f0, %f2",               0x85a01020),
     ("fxtod %f0, %f2",               0x85a01100),
+    # SPARClite & LEON3
+    ("divscc %o0, %o1, %o2",         0x94ea0009),
+    ("scan %o0, %o1, %o2",           0x95620009),
+    ("casa [%g1] 10, %g0, %g0",      0xc1e04140),
+    # V9 CASX & extra ASRs
+    ("casx [%o0], %o1, %o2",         0xd5f21009),
+    ("rd %tick, %o0",                0x91410000),
+    ("rd %gsr, %o0",                 0x9144c000),
+    ("wr %o0, 0, %gsr",              0xa7822000),
+    # 128-bit Quad FPU
+    ("faddq %f0, %f4, %f8",          0x91a00864),
+    ("fmulq %f0, %f4, %f8",          0x91a00964),
+    ("fsqrtq %f0, %f4",              0x89a00560),
+    ("fdtoq %f0, %f4",               0x89a019c0),
+    ("fqtod %f0, %f4",               0x89a01960),
+    ("fcmpq %f0, %f4",               0x81a80a64),
+    # UltraSPARC VIS 1 & VIS 2
+    ("fzero %f0",                    0x81b00c00),
+    ("fone %f2",                     0x85b00fc0),
+    ("fpadd16 %f0, %f2, %f4",        0x89b00a02),
+    ("fpsub32 %f0, %f2, %f4",        0x89b00ac2),
+    ("fand %f0, %f2, %f4",           0x89b00e02),
+    ("alignaddr %o0, %o1, %o2",      0x95b20309),
+    ("faligndata %f0, %f2, %f4",     0x89b00902),
+    ("fcmpgt16 %f0, %f2, %o0",       0x91b00502),
+    ("pdist %f0, %f2, %f4",          0x89b007c2),
+    ("bmask %o0, %o1, %o2",          0x95b20329),
+    ("bshuffle %f0, %f2, %f4",       0x89b00982),
+    ("edge8n %o0, %o1, %o2",         0x95b20029),
 ]
 
 

@@ -47,10 +47,10 @@ def main() -> int:
     step("Verify NS32000 assembler against NSC manual vectors", [sys.executable, "test/test_asm_ns32k.py"])
     step("Cross-check 16-bit x86 assembler against GNU as", [sys.executable, "test/test_asm_x86_16.py"])
     step("Verify SPARC assembler against V7/V8/V9 manual vectors", [sys.executable, "test/test_asm_sparc.py"])
-    step("Build all targets (alpha, m88k, mips, mipsel, ns32k, ppc, sparc, x86_16) & validate coverage.yaml",
+    step("Build all targets (alpha, m88k, mips, mipsel, ns32k, ppc, sparc, sparc64, x86_16) & validate coverage.yaml",
          [sys.executable, "tools/build.py", "all"])
     step(
-        "Syntax-check all 7 generated POSIX C wrappers",
+        "Syntax-check all 8 generated POSIX C wrappers",
         [
             "sh", "-c",
             " && ".join(
@@ -63,12 +63,13 @@ def main() -> int:
                     "build/ns32k/opcode-gym-ns32k-posix.c",
                     "build/ppc/opcode-gym-ppc-posix.c",
                     "build/sparc/opcode-gym-sparc-posix.c",
+                    "build/sparc64/opcode-gym-sparc64-posix.c",
                 ]
             ),
         ],
     )
     step("Run all architectures on emulators", [sys.executable, "tools/run.py", "all"])
-    for arch in ("alpha", "m88k", "mips", "ns32k", "ppc", "sparc", "x86_16"):
+    for arch in ("alpha", "m88k", "mips", "ns32k", "ppc", "sparc", "sparc64", "x86_16"):
         step(f"Coverage report ({arch})", [sys.executable, "tools/coverage.py", "report", arch])
     print("\nALL CHECKS PASSED")
     return 0

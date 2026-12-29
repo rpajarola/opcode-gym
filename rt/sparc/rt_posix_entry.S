@@ -69,6 +69,37 @@ probe_v9_mulx:
 	retl
 	nop
 
+probe_sparclite:
+	divscc	%g0, %g0, %g1
+	retl
+	nop
+
+probe_leon3_casa:
+	ld	[%o0 + 44], %g1
+	st	%g0, [%g1]
+	casa	[%g1] 10, %g0, %g0
+	retl
+	nop
+
+probe_vis1:
+	fzero	%f0
+	retl
+	nop
+
+probe_vis2:
+	bmask	%g0, %g0, %g0
+	retl
+	nop
+
+probe_fpu_quad:
+	ld	[%o0 + 44], %g1
+	st	%g0, [%g1 + 0]; st %g0, [%g1 + 4]
+	ldd	[%g1], %f0; ldd [%g1], %f2
+	ldd	[%g1], %f4; ldd [%g1], %f6
+	faddq	%f0, %f4, %f8
+	retl
+	nop
+
 /* run_probe(%o0=probe_fn) -> %o0 = 1 if ok, 0 if SIGILL */
 run_probe:
 	save	%sp, -192, %sp
@@ -150,7 +181,31 @@ rt_detect_user:
 	nop
 	or	%l2, 0x20, %l2		/* CAP_SPARC_V9 */
 	ldaddr	str_cpu_v9, %l3
-5:
+	ldaddr	probe_vis1, %o0
+	call	run_probe; nop
+	cmp	%o0, 0; be 51f; nop
+	set	0x0400, %g1; or %l2, %g1, %l2
+51:	ldaddr	probe_vis2, %o0
+	call	run_probe; nop
+	cmp	%o0, 0; be 6f; nop
+	set	0x0800, %g1; or %l2, %g1, %l2
+	ba	6f
+	nop
+5:	ldaddr	probe_sparclite, %o0
+	call	run_probe; nop
+	cmp	%o0, 0; be 52f; nop
+	set	0x0100, %g1; or %l2, %g1, %l2
+	ldaddr	str_cpu_slite, %l3
+52:	ldaddr	probe_leon3_casa, %o0
+	call	run_probe; nop
+	cmp	%o0, 0; be 6f; nop
+	set	0x0200, %g1; or %l2, %g1, %l2
+	ldaddr	str_cpu_leon3, %l3
+6:	ldaddr	probe_fpu_quad, %o0
+	call	run_probe; nop
+	cmp	%o0, 0; be 7f; nop
+	set	0x1000, %g1; or %l2, %g1, %l2
+7:
 	st	%l2, [%i0 + 4]		/* caps lo */
 	mov	32, %g1
 	st	%g1, [%i0 + 52]		/* word_bits = 32 */
@@ -170,6 +225,8 @@ str_arch_sparc:	.asciz "sparc"
 str_brd_posix:	.asciz "posix-user"
 str_cpu_v7:	.asciz "sparc-v7"
 str_cpu_v8:	.asciz "sparc-v8"
+str_cpu_slite:	.asciz "sparclite"
+str_cpu_leon3:	.asciz "leon3-v8e"
 str_cpu_v9:	.asciz "sparc-v8plus"
 
 .bss

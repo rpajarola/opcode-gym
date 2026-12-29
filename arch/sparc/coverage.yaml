@@ -128,22 +128,40 @@ items:
     tests: [cpu.sup.regs_asi, cpu.sup.win_traps, cpu.sup.traps_priv]
     verified_hw: []
 
+  sparc.inst.sparclite:
+    kind: instruction
+    variants: [sparclite]
+    mode: user
+    spec: "Fujitsu SPARClite MB8693x User's Manual (SCAN bit-scan, DIVScc non-restoring divide step)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.sparclite.scan, cpu.sparclite.divscc]
+    verified_hw: []
+
+  sparc.inst.leon3:
+    kind: instruction
+    variants: [leon3]
+    mode: user
+    spec: "SPARC V8e / LEON3 (CASA atomic compare-and-swap with ASI 10 user data)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.leon3.casa]
+    verified_hw: []
+
   sparc.inst.fpu_quad:
     kind: instruction
     variants: [sparc_v8, sparc_v9]
     mode: user
-    spec: "v8/v9 Ch.B (128-bit quad-precision FADDq/FSUBq/FMULq/FDIVq/FSQRTq — typically kernel-emulated on hardware)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    spec: "v8/v9 Ch.B (128-bit IEEE 754 quad-precision FdTOq/FqTOd, FADDq/FSUBq/FMULq/FDIVq/FSQRTq with 113-bit significand check, FCMPq)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.quad.arith, fp.quad.cmp]
     verified_hw: []
 
   sparc.inst.vis:
     kind: instruction
     variants: [sparc_v9]
     mode: user
-    spec: "UltraSPARC VIS 1/2 SIMD instructions (FALIGNDATA, FPADD16, FPMUL8x16, etc.)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    spec: "UltraSPARC VIS 1 & VIS 2 SIMD (FZERO/FONE/FAND/FOR/FXOR/FNOT1, FPADD16/FPSUB32, ALIGNADDR/FALIGNDATA, FCMPGT16/FCMPEQ16, PDIST, VIS2 BMASK/BSHUFFLE/EDGE8N)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.vis1.logic, cpu.vis1.padd_sub, cpu.vis1.align, cpu.vis1.cmp_pdist, cpu.vis2.bshuffle, cpu.vis2.edge8n]
     verified_hw: []
 
   # --- Architectural Behaviors ---

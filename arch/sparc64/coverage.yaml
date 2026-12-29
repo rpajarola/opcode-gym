@@ -1,0 +1,114 @@
+arch: sparc64
+manuals:
+  v9: "The SPARC Architecture Manual, Version 9 (1994)"
+  osa2011: "Oracle SPARC Architecture 2011 (Draft D1.0.0)"
+  hal: "HAL-SPARC64 Processor Architecture Manual (1998)"
+
+items:
+  sparc64.inst.alu_xcc:
+    kind: instruction
+    variants: [ultrasparc1, ultrasparc3, ultrasparc_t1, fujitsu_sparc64]
+    mode: user
+    spec: "v9 Ch.A (64-bit ADDcc/SUBcc setting both %icc and %xcc N/Z/V/C, ADDC/SUBC, RDCCR/WRCCR, %g0)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int64.alu_xcc.add_sub, int64.alu_xcc.ccr]
+    verified_hw: []
+
+  sparc64.inst.logic_shift:
+    kind: instruction
+    variants: [ultrasparc1, ultrasparc3, ultrasparc_t1, fujitsu_sparc64]
+    mode: user
+    spec: "v9 Ch.A (64-bit AND/ANDN/OR/ORN/XOR/XNOR, SLLX/SRLX/SRAX with 6-bit shift count mod 64)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int64.logic_shift.logic, int64.logic_shift.shiftx]
+    verified_hw: []
+
+  sparc64.inst.muldiv_popc:
+    kind: instruction
+    variants: [ultrasparc1, ultrasparc3, ultrasparc_t1, fujitsu_sparc64]
+    mode: user
+    spec: "v9 Ch.A (64-bit MULX, UDIVX, SDIVX including -2^63 / -1 = -2^63, POPC)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [int64.muldiv.mulx_divx, int64.popc.0]
+    verified_hw: []
+
+  sparc64.inst.mem64_casx:
+    kind: instruction
+    variants: [ultrasparc1, ultrasparc3, ultrasparc_t1, fujitsu_sparc64]
+    mode: user
+    spec: "v9 Ch.A (64-bit big-endian LDSB..LDX/STB..STX, LDSTUB, 32-bit CAS, 64-bit CASX atomic compare-and-swap)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [mem64.ldst.endian64, mem64.atomic.cas_casx]
+    verified_hw: []
+
+  sparc64.inst.pred_br:
+    kind: instruction
+    variants: [ultrasparc1, ultrasparc3, ultrasparc_t1, fujitsu_sparc64]
+    mode: user
+    spec: "v9 Ch.A (MOVcc %icc/%xcc/%fcc0..3, MOVr all 6 conditions, BPcc %xcc, BPr all 6 64-bit reg branches, RD %tick, FLUSHW, 16-deep 64-bit SAVE/RESTORE)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [ctl64.pred.movcc_movr, ctl64.pred.bpcc_bpr, ctl64.sys.tick_win]
+    verified_hw: []
+
+  sparc64.inst.fpu_v9:
+    kind: instruction
+    variants: [ultrasparc1, ultrasparc3, ultrasparc_t1, fujitsu_sparc64]
+    mode: user
+    spec: "v9 Ch.A (IEEE 754 s/d ALU, FMOVd/FNEGd/FABSd, FSQRTs/d, FSMULD, FsTOx/FdTOx/FxTOs/FxTOd, all 4 %fcc0..3 + FBPcc + FMOVcc/FMOVr, 4 FSR.RD modes, FSR.aexc)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp64.v9.arith_cvt, fp64.v9.fcc0_3, fp64.v9.fsr_rd_aexc]
+    verified_hw: []
+
+  sparc64.inst.fpu_quad:
+    kind: instruction
+    variants: [ultrasparc1, ultrasparc3, fujitsu_sparc64]
+    mode: user
+    spec: "v9 Ch.A (128-bit IEEE 754 quad FdTOq/FqTOd, FADDq/FSUBq 113-bit precision, FMULq/FDIVq/FSQRTq, FCMPq)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp64.quad.arith, fp64.quad.cmp]
+    verified_hw: []
+
+  sparc64.inst.vis1:
+    kind: instruction
+    variants: [ultrasparc1, ultrasparc3, ultrasparc_t1, fujitsu_sparc64]
+    mode: user
+    spec: "osa2011 (UltraSPARC VIS 1 SIMD: FZERO/FONE/FAND/FOR/FXOR/FNOT1, FPADD16/FPSUB32, ALIGNADDR/FALIGNDATA, FCMPGT16/FCMPEQ16, PDIST)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu64.vis1.logic, cpu64.vis1.padd_sub, cpu64.vis1.align, cpu64.vis1.cmp_pdist]
+    verified_hw: []
+
+  sparc64.inst.vis2:
+    kind: instruction
+    variants: [ultrasparc3, ultrasparc_t1, fujitsu_sparc64]
+    mode: user
+    spec: "osa2011 (UltraSPARC III+ VIS 2 SIMD: BMASK/BSHUFFLE, EDGE8N)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu64.vis2.bshuffle, cpu64.vis2.edge8n]
+    verified_hw: []
+
+  sparc64.inst.priv_v9:
+    kind: instruction
+    variants: [ultrasparc1, ultrasparc3, ultrasparc_t1, fujitsu_sparc64]
+    mode: priv
+    spec: "v9 Ch.5-7 (Privileged PSTATE, TL, TBA, CANSAVE/CANRESTORE/OTHERWIN/CLEANWIN, DONE/RETRY, hypervisor)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  sparc64.behav.xcc_vs_icc:
+    kind: behavior
+    variants: [ultrasparc1, ultrasparc3, ultrasparc_t1, fujitsu_sparc64]
+    mode: user
+    spec: "v9 §5.1.1 (Simultaneous 32-bit %icc and 64-bit %xcc condition code evaluation in CCR)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int64.alu_xcc.add_sub]
+    verified_hw: []
+
+  sparc64.behav.traps:
+    kind: behavior
+    variants: [ultrasparc1, ultrasparc3, ultrasparc_t1, fujitsu_sparc64]
+    mode: user
+    spec: "v9 Ch.7 (User-mode exceptions: illegal_instruction, unaligned LDX, UDIVX/SDIVX divide-by-zero)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [trap64.user.exc]
+    verified_hw: []

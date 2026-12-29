@@ -27,6 +27,7 @@ from arch.mips.gen_suite import build_mips_suite
 from arch.ns32k.gen_suite import build_ns32k_suite
 from arch.ppc.gen_suite import build_ppc_suite
 from arch.sparc.gen_suite import build_sparc_suite
+from arch.sparc64.gen_suite import build_sparc64_suite
 from arch.x86_16.gen_suite import build_x86_16_suite
 from tools.asm.alpha import AlphaAssembler
 from tools.asm.m88k import M88kAssembler
@@ -38,7 +39,7 @@ from tools.asm.x86_16 import X86_16Assembler
 from tools.coverage import validate as validate_coverage
 from tools.img.aout_sparc import OBP_LOAD_ADDR, build_sparc_aout
 from tools.img.ecoff import build_ecoff
-from tools.img.elf import EM_88K, EM_ALPHA, EM_MIPS, EM_NS32K, EM_PPC, EM_SPARC, build_elf32, build_elf64
+from tools.img.elf import EM_88K, EM_ALPHA, EM_MIPS, EM_NS32K, EM_PPC, EM_SPARC, EM_SPARCV9, build_elf32, build_elf64
 from tools.img.mz_exe import build_bios_floppy, build_mz_exe
 from tools.img.posix_c import emit_posix_c
 from tools.img.srec import build_srec
@@ -665,9 +666,73 @@ def build_sparc(outdir: str) -> None:
             print(f"Built {out_path} ({len(c_src)} bytes, {len(img.relocs32)} relocs)")
 
 
+def build_sparc64(outdir: str) -> None:
+    os.makedirs(outdir, exist_ok=True)
+    harness_asm = compile_file(os.path.join(REPO_ROOT, "core", "harness.c"), arch="sparc64")
+    suite_asm, manifest = build_sparc64_suite()
+
+    manifest_path = os.path.join(outdir, "manifest.json")
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+    errs = validate_coverage("sparc64", set(manifest["specs"]), set(manifest["ids"]))
+    if errs:
+        for e in errs:
+            print(f"COVERAGE VALIDATION ERROR: {e}", file=sys.stderr)
+        raise SystemExit(1)
+
+    targets = [
+        ("linux", "rt/sparc64/rt_linux.S",       0x0000000000100000, "elf64"),
+        ("posix", "rt/sparc64/rt_posix_entry.S", 0x0000000000000000, "posix_c"),
+    ]
+    for name, rt_rel, base_vaddr, fmt in targets:
+        rt_src = open(os.path.join(REPO_ROOT, rt_rel), "r", encoding="utf-8").read()
+        asm = SparcAssembler()
+        asm.add_source(rt_src)
+        asm.add_source(harness_asm)
+        asm.add_source(suite_asm)
+        img = asm.assemble()
+        entry_off = img.symbols["_start"]
+
+        if fmt == "elf64":
+            elf_bytes = build_elf64(
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                base_vaddr=base_vaddr,
+                entry_offset=entry_off,
+                relocs64=img.relocs64,
+                symbols=img.symbols,
+                machine=EM_SPARCV9,
+                big_endian=True,
+                relocs32=img.relocs32,
+            )
+            out_path = os.path.join(outdir, f"opcode-gym-sparc64-{name}.elf")
+            with open(out_path, "wb") as f:
+                f.write(elf_bytes)
+            os.chmod(out_path, 0o755)
+            lst_path = os.path.join(outdir, f"opcode-gym-sparc64-{name}.lst")
+            with open(lst_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(img.listing) + "\n")
+            print(f"Built {out_path} ({len(elf_bytes)} bytes, {len(img.relocs64)} relocs)")
+        elif fmt == "posix_c":
+            c_src = emit_posix_c(
+                arch="sparc64",
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                entry_offset=entry_off,
+                relocs=img.relocs64,
+                ptr_bits=64,
+                big_endian=True,
+                rt_posix_template_path=os.path.join(REPO_ROOT, "rt", "posix", "rt_posix.c"),
+            )
+            out_path = os.path.join(outdir, "opcode-gym-sparc64-posix.c")
+            with open(out_path, "w", encoding="utf-8") as f:
+                f.write(c_src)
+            print(f"Built {out_path} ({len(c_src)} bytes, {len(img.relocs64)} relocs)")
+
+
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: tools/build.py <alpha|m88k|mips|mipsel|ns32k|ppc|sparc|x86_16|all>")
+        print("usage: tools/build.py <alpha|m88k|mips|mipsel|ns32k|ppc|sparc|sparc64|x86_16|all>")
         return 1
     arch = sys.argv[1]
     if arch == "all":
@@ -678,6 +743,7 @@ def main() -> int:
         build_ns32k(os.path.join(REPO_ROOT, "build", "ns32k"))
         build_ppc(os.path.join(REPO_ROOT, "build", "ppc"))
         build_sparc(os.path.join(REPO_ROOT, "build", "sparc"))
+        build_sparc64(os.path.join(REPO_ROOT, "build", "sparc64"))
         build_x86_16(os.path.join(REPO_ROOT, "build", "x86_16"))
         return 0
     outdir = os.path.join(REPO_ROOT, "build", arch)
@@ -701,6 +767,9 @@ def main() -> int:
         return 0
     if arch == "sparc":
         build_sparc(outdir)
+        return 0
+    if arch == "sparc64":
+        build_sparc64(outdir)
         return 0
     if arch == "x86_16":
         build_x86_16(outdir)

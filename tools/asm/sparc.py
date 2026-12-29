@@ -20,6 +20,7 @@ class AsmImage:
     data: bytearray
     bss_size: int
     relocs32: list[int]
+    relocs64: list[int]
     symbols: dict[str, int]
     listing: list[str]
 
@@ -110,9 +111,9 @@ _ALU_OP3 = {
     "addcc": 0x10, "andcc": 0x11, "orcc": 0x12, "xorcc": 0x13,
     "subcc": 0x14, "andncc": 0x15, "orncc": 0x16, "xnorcc": 0x17,
     "addxcc": 0x18, "addccc": 0x18, "umulcc": 0x1a, "smulcc": 0x1b,
-    "subxcc": 0x1c, "subccc": 0x1c, "udivcc": 0x1e, "sdivcc": 0x1f,
+    "subxcc": 0x1c, "subccc": 0x1c, "divscc": 0x1d, "udivcc": 0x1e, "sdivcc": 0x1f,
     "taddcc": 0x20, "tsubcc": 0x21, "taddcctv": 0x22, "tsubcctv": 0x23,
-    "mulscc": 0x24, "sdivx": 0x2d,
+    "mulscc": 0x24, "scan": 0x2c, "sdivx": 0x2d,
 }
 
 _SHIFT_OP3 = {
@@ -142,25 +143,55 @@ _STA_OP3 = {
 
 # FPop1 (op3 = 0x34): (opf, n_ops) where n_ops=2 means (rs2, rd), n_ops=3 means (rs1, rs2, rd)
 _FPOP1 = {
-    "fmovs": (0x001, 2), "fmovd": (0x002, 2),
-    "fnegs": (0x005, 2), "fnegd": (0x006, 2),
-    "fabss": (0x009, 2), "fabsd": (0x00a, 2),
-    "fsqrts": (0x029, 2), "fsqrtd": (0x02a, 2),
-    "fadds": (0x041, 3), "faddd": (0x042, 3),
-    "fsubs": (0x045, 3), "fsubd": (0x046, 3),
-    "fmuls": (0x049, 3), "fmuld": (0x04a, 3),
-    "fdivs": (0x04d, 3), "fdivd": (0x04e, 3),
-    "fsmuld": (0x069, 3),
-    "fstox": (0x081, 2), "fdtox": (0x082, 2),
-    "fxtos": (0x084, 2), "fxtod": (0x088, 2),
-    "fitos": (0x0c4, 2), "fdtos": (0x0c6, 2),
-    "fitod": (0x0c8, 2), "fstod": (0x0c9, 2),
-    "fstoi": (0x0d1, 2), "fdtoi": (0x0d2, 2),
+    "fmovs": (0x001, 2), "fmovd": (0x002, 2), "fmovq": (0x003, 2),
+    "fnegs": (0x005, 2), "fnegd": (0x006, 2), "fnegq": (0x007, 2),
+    "fabss": (0x009, 2), "fabsd": (0x00a, 2), "fabsq": (0x00b, 2),
+    "fsqrts": (0x029, 2), "fsqrtd": (0x02a, 2), "fsqrtq": (0x02b, 2),
+    "fadds": (0x041, 3), "faddd": (0x042, 3), "faddq": (0x043, 3),
+    "fsubs": (0x045, 3), "fsubd": (0x046, 3), "fsubq": (0x047, 3),
+    "fmuls": (0x049, 3), "fmuld": (0x04a, 3), "fmulq": (0x04b, 3),
+    "fdivs": (0x04d, 3), "fdivd": (0x04e, 3), "fdivq": (0x04f, 3),
+    "fsmuld": (0x069, 3), "fdmulq": (0x06e, 3),
+    "fstox": (0x081, 2), "fdtox": (0x082, 2), "fqtox": (0x083, 2),
+    "fxtos": (0x084, 2), "fxtod": (0x088, 2), "fxtoq": (0x08c, 2),
+    "fitos": (0x0c4, 2), "fdtos": (0x0c6, 2), "fqtos": (0x0c7, 2),
+    "fitod": (0x0c8, 2), "fstod": (0x0c9, 2), "fqtod": (0x0cb, 2),
+    "fitoq": (0x0cc, 2), "fstoq": (0x0cd, 2), "fdtoq": (0x0ce, 2),
+    "fstoi": (0x0d1, 2), "fdtoi": (0x0d2, 2), "fqtoi": (0x0d3, 2),
 }
 
 _FPOP2_CMP = {
-    "fcmps": 0x051, "fcmpd": 0x052,
-    "fcmpes": 0x055, "fcmped": 0x056,
+    "fcmps": 0x051, "fcmpd": 0x052, "fcmpq": 0x053,
+    "fcmpes": 0x055, "fcmped": 0x056, "fcmpeq": 0x057,
+}
+
+# UltraSPARC VIS 1 & VIS 2 IMPDEP1 (op=2, op3=0x36): (opf, form)
+# Forms: "f0" (rd), "f1_rs1" (rs1, rd), "f1_rs2" (rs2, rd), "f2" (rs1, rs2, rd),
+#        "f2i" (f_rs1, f_rs2, int_rd), "i2" (int_rs1, int_rs2, int_rd)
+_VIS_OPS = {
+    "fzero": (0x060, "f0"), "fzeros": (0x061, "f0"),
+    "fone": (0x07e, "f0"), "fones": (0x07f, "f0"),
+    "fnot1": (0x06a, "f1_rs1"), "fnot1s": (0x06b, "f1_rs1"),
+    "fpack16": (0x03b, "f1_rs2"), "fexpand": (0x04d, "f1_rs2"),
+    "fnor": (0x062, "f2"), "fxor": (0x06c, "f2"), "fnand": (0x06e, "f2"),
+    "fand": (0x070, "f2"), "fxnor": (0x072, "f2"), "for": (0x07c, "f2"),
+    "fpadd16": (0x050, "f2"), "fpadd16s": (0x051, "f2"),
+    "fpadd32": (0x052, "f2"), "fpadd32s": (0x053, "f2"),
+    "fpsub16": (0x054, "f2"), "fpsub16s": (0x055, "f2"),
+    "fpsub32": (0x056, "f2"), "fpsub32s": (0x057, "f2"),
+    "fmul8x16": (0x031, "f2"), "fmul8x16au": (0x033, "f2"), "fmul8x16al": (0x035, "f2"),
+    "fmuld8sux16": (0x038, "f2"), "fmuld8ulx16": (0x039, "f2"),
+    "fpmerge": (0x04b, "f2"), "faligndata": (0x048, "f2"),
+    "pdist": (0x03e, "f2"), "bshuffle": (0x04c, "f2"),
+    "fcmple16": (0x020, "f2i"), "fcmpne16": (0x022, "f2i"),
+    "fcmple32": (0x024, "f2i"), "fcmpne32": (0x026, "f2i"),
+    "fcmpgt16": (0x028, "f2i"), "fcmpeq16": (0x02a, "f2i"),
+    "fcmpgt32": (0x02c, "f2i"), "fcmpeq32": (0x02e, "f2i"),
+    "alignaddr": (0x018, "i2"), "alignaddrl": (0x01a, "i2"),
+    "bmask": (0x019, "i2"),
+    "edge8": (0x000, "i2"), "edge8n": (0x001, "i2"),
+    "edge16": (0x004, "i2"), "edge16n": (0x005, "i2"),
+    "edge32": (0x008, "i2"), "edge32n": (0x009, "i2"),
 }
 
 
@@ -699,14 +730,13 @@ class SparcAssembler:
             low = (val & 0x7f) if is_imm else (val & 0x1f)
             return [(2 << 30) | (cond << 25) | (0x3a << 19) | (rs1 << 14) | (is_imm << 13) | low]
 
-        # --- RD / WR special registers (%y, %psr, %wim, %tbr, %ccr, %asrN) ---
+        # --- RD / WR special registers (%y, %psr, %wim, %tbr, %ccr, %tick, %fprs, %gsr, %asrN) ---
         if m == "rd":
             src = ops[0].strip().lower()
             rd = reg(ops[1])
-            if src == "%y":
-                return [(2 << 30) | (rd << 25) | (0x28 << 19)]
-            if src == "%ccr":
-                return [(2 << 30) | (rd << 25) | (0x28 << 19) | (2 << 14)]
+            asr_map = {"%y": 0, "%ccr": 2, "%asi": 3, "%tick": 4, "%fprs": 6, "%gsr": 19}
+            if src in asr_map:
+                return [(2 << 30) | (rd << 25) | (0x28 << 19) | (asr_map[src] << 14)]
             if src == "%psr":
                 return [(2 << 30) | (rd << 25) | (0x29 << 19)]
             if src == "%wim":
@@ -725,10 +755,9 @@ class SparcAssembler:
             else:
                 is_i, v = reg_or_imm(ops[1])
                 dst = ops[2].strip().lower()
-            if dst == "%y":
-                return [self._encode_fmt3(2, 0, 0x30, r1, is_i, v)]
-            if dst == "%ccr":
-                return [self._encode_fmt3(2, 2, 0x30, r1, is_i, v)]
+            asr_map = {"%y": 0, "%ccr": 2, "%asi": 3, "%fprs": 6, "%gsr": 19}
+            if dst in asr_map:
+                return [self._encode_fmt3(2, asr_map[dst], 0x30, r1, is_i, v)]
             if dst == "%psr":
                 return [self._encode_fmt3(2, 0, 0x31, r1, is_i, v)]
             if dst == "%wim":
@@ -781,18 +810,35 @@ class SparcAssembler:
             rs2 = 0 if is_imm else val
             return [(3 << 30) | (reg(ops[0]) << 25) | (_STA_OP3[m] << 19) | (rs1 << 14) | (asi << 5) | (rs2 & 0x1f)]
 
-        # --- V9 CAS / CASA ---
-        if m in ("cas", "casa"):
+        # --- V9 CAS / CASA / CASX / CASXA ---
+        if m in ("cas", "casa", "casx", "casxa"):
             rs1, is_imm, val, asi = self._parse_mem(ops[0], syms, cur_pc, num_labels, allow_unresolved)
             if not (is_imm and val == 0):
                 raise ValueError(f"{m} expects [rs1]: {raw_ops}")
-            if m == "cas":
+            if m in ("cas", "casx"):
                 asi = 0x80  # ASI_PRIMARY
             elif asi is None:
-                raise ValueError(f"casa expects [rs1] asi: {raw_ops}")
+                raise ValueError(f"{m} expects [rs1] asi: {raw_ops}")
+            op3 = 0x3e if m in ("casx", "casxa") else 0x3c
             rs2 = reg(ops[1])
             rd = reg(ops[2])
-            return [(3 << 30) | (rd << 25) | (0x3c << 19) | (rs1 << 14) | (asi << 5) | rs2]
+            return [(3 << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14) | (asi << 5) | rs2]
+
+        # --- UltraSPARC VIS 1 & VIS 2 (op=2, op3=0x36 IMPDEP1) ---
+        if m in _VIS_OPS:
+            opf, form = _VIS_OPS[m]
+            if form == "f0":
+                return [(2 << 30) | (freg(ops[0]) << 25) | (0x36 << 19) | (opf << 5)]
+            if form == "f1_rs1":
+                return [(2 << 30) | (freg(ops[1]) << 25) | (0x36 << 19) | (freg(ops[0]) << 14) | (opf << 5)]
+            if form == "f1_rs2":
+                return [(2 << 30) | (freg(ops[1]) << 25) | (0x36 << 19) | (opf << 5) | freg(ops[0])]
+            if form == "f2":
+                return [(2 << 30) | (freg(ops[2]) << 25) | (0x36 << 19) | (freg(ops[0]) << 14) | (opf << 5) | freg(ops[1])]
+            if form == "f2i":
+                return [(2 << 30) | (reg(ops[2]) << 25) | (0x36 << 19) | (freg(ops[0]) << 14) | (opf << 5) | freg(ops[1])]
+            if form == "i2":
+                return [(2 << 30) | (reg(ops[2]) << 25) | (0x36 << 19) | (reg(ops[0]) << 14) | (opf << 5) | reg(ops[1])]
 
         # --- FPop1 (op3 = 0x34) ---
         if m in _FPOP1:
@@ -952,9 +998,10 @@ class SparcAssembler:
                 syms["_edata"] = pc
         syms["_end"] = pc
 
-        # Pass 2: emit bytes + relocs32
+        # Pass 2: emit bytes + relocs32 / relocs64
         data = bytearray()
         relocs32: list[int] = []
+        relocs64: list[int] = []
         listing: list[str] = []
         bss_start = 0
 
@@ -987,9 +1034,12 @@ class SparcAssembler:
                     sz, items = val
                     for it in items:
                         v = self._eval_expr(it, syms, len(data), num_labels, allow_unresolved=False)
-                        # Record 32-bit relocation if item is a plain symbol reference
-                        if sz == 4 and re.fullmatch(r"[A-Za-z_.][A-Za-z0-9_.$]*", it.strip()) and it.strip() in syms:
-                            relocs32.append(len(data))
+                        # Record 32-bit or 64-bit relocation if item is a plain symbol reference
+                        if re.fullmatch(r"[A-Za-z_.][A-Za-z0-9_.$]*", it.strip()) and it.strip() in syms:
+                            if sz == 4:
+                                relocs32.append(len(data))
+                            elif sz == 8:
+                                relocs64.append(len(data))
                         fmt = {1: ">B", 2: ">H", 4: ">I", 8: ">Q"}[sz]
                         mask = (1 << (sz * 8)) - 1
                         data.extend(struct.pack(fmt, v & mask))
@@ -1010,4 +1060,4 @@ class SparcAssembler:
             elif kind == "data":
                 bss_end += val[0] * len(val[1])
         bss_size = bss_end - len(data)
-        return AsmImage(data=data, bss_size=max(0, bss_size), relocs32=relocs32, symbols=syms, listing=listing)
+        return AsmImage(data=data, bss_size=max(0, bss_size), relocs32=relocs32, relocs64=relocs64, symbols=syms, listing=listing)
