@@ -633,9 +633,138 @@ def run_x86_16(mame_bin: str, check_strict: bool) -> int:
     return failures
 
 
+def _run_mame_sparc(
+    mame_bin: str,
+    label: str,
+    driver: str,
+    rom_path: str,
+    timeout: int = 35,
+) -> tuple[bool, str]:
+    """Run bare-metal SPARC V7 PROM image on headless MAME sun4_60 (SPARCstation 1)."""
+    tmp = tempfile.mkdtemp(prefix=f"og-mame-{driver}-")
+    try:
+        romdir = os.path.join(tmp, driver)
+        os.makedirs(romdir, exist_ok=True)
+        shutil.copyfile(rom_path, os.path.join(romdir, "ss1v29.rom"))
+
+        log_path = os.path.join(tmp, "console.log")
+        lua_path = os.path.join(tmp, "run.lua")
+        lua_src = f"""
+local printed = 0
+local outf = io.open({log_path!r}, "wb")
+emu.register_frame_done(function()
+  local cpu = manager.machine.devices[":maincpu"]
+  local mem = cpu.spaces["asi11"]
+  local con_ptr = mem:read_u32(0x0007f000)
+  local n = mem:read_u32(0x0007f004)
+  local done = mem:read_u32(0x0007f008)
+  if con_ptr == 0x00070000 and n > printed and n <= 56000 then
+    for i = printed, n - 1 do
+      outf:write(string.char(mem:read_u8(con_ptr + i)))
+    end
+    outf:flush()
+    printed = n
+  end
+  if con_ptr == 0x00070000 and done ~= 0 then
+    outf:flush()
+    outf:close()
+    manager.machine:exit()
+  end
+end)
+"""
+        with open(lua_path, "w", encoding="utf-8") as f:
+            f.write(lua_src)
+
+        cmd = [
+            mame_bin, driver,
+            "-rompath", tmp,
+            "-video", "none",
+            "-sound", "none",
+            "-nothrottle",
+            "-skip_gameinfo",
+            "-seconds_to_run", str(timeout),
+            "-autoboot_script", lua_path,
+        ]
+        print(f"\n=== {label} ===")
+        print("$ " + " ".join(cmd))
+        try:
+            subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout + 5,
+            )
+        except subprocess.TimeoutExpired:
+            pass
+        out = ""
+        if os.path.exists(log_path):
+            with open(log_path, "r", encoding="latin-1", errors="replace") as f:
+                out = f.read()
+        return _print_interesting(out), out
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def run_sparc(mame_bin: str, check_strict: bool) -> int:
+    bdir = os.path.join(REPO_ROOT, "build", "sparc")
+    elf_path = os.path.join(bdir, "opcode-gym-sparc-linux.elf")
+    rom_path = os.path.join(bdir, "opcode-gym-sparc-mame.bin")
+    failures = 0
+
+    # Known genuine QEMU 8.2.2 SPARC SDIVcc bugs (verified via -d in_asm,cpu):
+    # - qemu-sparc (32-bit V8): SDIVcc with negative divisor (e.g. -2^31 / -1 or -10 / -2)
+    #   incorrectly returns 0 (Z=1) instead of 0x7fffffff (V=1) / 5.
+    # - qemu-sparc32plus (64-bit V9): SDIVcc on negative dividend (-7 / 3)
+    #   incorrectly saturates to 0x7fffffff (V=1) instead of returning -2 (0xfffffffe).
+    qemu_sparc32_known = {"cpu.v8.div_sat.sdiv_ovf_pos"}
+    qemu_sparc32p_known = {"cpu.v8.div_sat.sdiv_neg"}
+
+    qemu_sparc = shutil.which("qemu-sparc") or ""
+    if qemu_sparc and os.path.exists(elf_path):
+        for label, cpu_arg, known in [
+            ("qemu-sparc (SPARC V7: MicroSPARC -mul,-div,-fsmuld)", "TI MicroSparc I,-mul,-div,-fsmuld", set()),
+            ("qemu-sparc (SPARC V8: TI MicroSPARC I, no FSMULD)",   "TI MicroSparc I", qemu_sparc32_known),
+            ("qemu-sparc (SPARC V8: TI SuperSPARC II)",             "TI SuperSparc II", qemu_sparc32_known),
+        ]:
+            ok, out = run_cmd(label, [qemu_sparc, "-cpu", cpu_arg, elf_path], timeout=30)
+            if check_strict:
+                if not ok:
+                    failures += 1
+            elif _unexpected_fails(out, known):
+                failures += 1
+
+    qemu_sparc32p = shutil.which("qemu-sparc32plus") or ""
+    if qemu_sparc32p and os.path.exists(elf_path):
+        ok, out = run_cmd("qemu-sparc32plus (UltraSPARC V8+ / V9)", [qemu_sparc32p, elf_path], timeout=30)
+        if check_strict:
+            if not ok:
+                failures += 1
+        elif _unexpected_fails(out, qemu_sparc32p_known):
+            failures += 1
+
+    # Known genuine MAME v0.264 sparcv7 bugs (verified on sun4_60 vs SPARC V7/V8 manual & QEMU):
+    # - ctl.flow.bicc_all.ovf: BLE/BG ignore V=1 when N=0, Z=0 (0x80000000 - 1)
+    # - fp.v7.cmp_fbfcc.unord: FCMPd(NaN, 1.0) sets fcc=2 (gt) instead of fcc=3 (unordered)
+    # - fp.v7.fsr_aexc.nv: FDIVs(0.0, 0.0) sets FSR.aexc.DZ (0x040) instead of NV (0x200)
+    mame_sparcv7_known = {
+        "ctl.flow.bicc_all.ovf",
+        "fp.v7.cmp_fbfcc.unord",
+        "fp.v7.fsr_aexc.nv",
+    }
+    if mame_bin and os.path.exists(mame_bin) and os.path.exists(rom_path):
+        ok, out = _run_mame_sparc(mame_bin, "mame sun4_60 (SPARCstation 1 V7 Supervisor)", "sun4_60", rom_path)
+        if check_strict:
+            if not ok:
+                failures += 1
+        elif _unexpected_fails(out, mame_sparcv7_known):
+            failures += 1
+
+    return failures
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("arch", choices=["alpha", "m88k", "mips", "mipsel", "ns32k", "ppc", "x86_16", "all"])
+    ap.add_argument("arch", choices=["alpha", "m88k", "mips", "mipsel", "ns32k", "ppc", "sparc", "x86_16", "all"])
     ap.add_argument("--gxemul", default=os.path.join(REPO_ROOT, "..", "gxemul", "gxemul"))
     ap.add_argument("--lemu", default=os.path.join(REPO_ROOT, "..", "lemu", "build-sys"))
     ap.add_argument("--qemu", default=shutil.which("qemu-alpha") or "")
@@ -657,6 +786,8 @@ def main() -> int:
         failures += run_ns32k(args.mame, args.check_qemu)
     if args.arch in ("ppc", "all"):
         failures += run_ppc(args.gxemul, args.lemu, args.check_qemu, args.check_gxemul_known)
+    if args.arch in ("sparc", "all"):
+        failures += run_sparc(args.mame, args.check_qemu)
     if args.arch in ("x86_16", "all"):
         failures += run_x86_16(args.mame, args.check_qemu)
     return 1 if failures else 0

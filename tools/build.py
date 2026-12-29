@@ -26,16 +26,19 @@ from arch.m88k.gen_suite import build_m88k_suite
 from arch.mips.gen_suite import build_mips_suite
 from arch.ns32k.gen_suite import build_ns32k_suite
 from arch.ppc.gen_suite import build_ppc_suite
+from arch.sparc.gen_suite import build_sparc_suite
 from arch.x86_16.gen_suite import build_x86_16_suite
 from tools.asm.alpha import AlphaAssembler
 from tools.asm.m88k import M88kAssembler
 from tools.asm.mips import MipsAssembler
 from tools.asm.ns32k import Ns32kAssembler
 from tools.asm.ppc import PpcAssembler
+from tools.asm.sparc import SparcAssembler
 from tools.asm.x86_16 import X86_16Assembler
 from tools.coverage import validate as validate_coverage
+from tools.img.aout_sparc import OBP_LOAD_ADDR, build_sparc_aout
 from tools.img.ecoff import build_ecoff
-from tools.img.elf import EM_88K, EM_ALPHA, EM_MIPS, EM_NS32K, EM_PPC, build_elf32, build_elf64
+from tools.img.elf import EM_88K, EM_ALPHA, EM_MIPS, EM_NS32K, EM_PPC, EM_SPARC, build_elf32, build_elf64
 from tools.img.mz_exe import build_bios_floppy, build_mz_exe
 from tools.img.posix_c import emit_posix_c
 from tools.img.srec import build_srec
@@ -573,9 +576,98 @@ def build_x86_16(outdir: str) -> None:
             print(f"Built {out_path} ({len(flp_bytes)} bytes bootable PC floppy)")
 
 
+def build_sparc(outdir: str) -> None:
+    os.makedirs(outdir, exist_ok=True)
+    harness_asm = compile_file(os.path.join(REPO_ROOT, "core", "harness.c"), arch="sparc")
+    suite_asm, manifest = build_sparc_suite()
+
+    manifest_path = os.path.join(outdir, "manifest.json")
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+    errs = validate_coverage("sparc", set(manifest["specs"]), set(manifest["ids"]))
+    if errs:
+        for e in errs:
+            print(f"COVERAGE VALIDATION ERROR: {e}", file=sys.stderr)
+        raise SystemExit(1)
+
+    targets = [
+        ("linux", "rt/sparc/rt_linux.S",       0x00010000,   "elf32"),
+        ("mame",  "rt/sparc/rt_mame.S",        0x00000000,   "mame_rom"),
+        ("obp",   "rt/sparc/rt_obp.S",         OBP_LOAD_ADDR, "aout"),
+        ("posix", "rt/sparc/rt_posix_entry.S", 0x00000000,   "posix_c"),
+    ]
+    for name, rt_rel, base_vaddr, fmt in targets:
+        rt_src = open(os.path.join(REPO_ROOT, rt_rel), "r", encoding="utf-8").read()
+        asm = SparcAssembler()
+        asm.add_source(rt_src)
+        asm.add_source(harness_asm)
+        asm.add_source(suite_asm)
+        img = asm.assemble()
+        entry_off = img.symbols["_start"]
+
+        if fmt == "elf32":
+            elf_bytes = build_elf32(
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                base_vaddr=base_vaddr,
+                entry_offset=entry_off,
+                relocs32=img.relocs32,
+                symbols=img.symbols,
+                machine=EM_SPARC,
+                big_endian=True,
+                page_align=0x10000,
+            )
+            out_path = os.path.join(outdir, f"opcode-gym-sparc-{name}.elf")
+            with open(out_path, "wb") as f:
+                f.write(elf_bytes)
+            os.chmod(out_path, 0o755)
+            lst_path = os.path.join(outdir, f"opcode-gym-sparc-{name}.lst")
+            with open(lst_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(img.listing) + "\n")
+            print(f"Built {out_path} ({len(elf_bytes)} bytes, {len(img.relocs32)} relocs)")
+        elif fmt == "mame_rom":
+            if len(img.data) > 131072:
+                raise ValueError(f"SPARC MAME PROM image exceeds 128 KiB: {len(img.data)} bytes")
+            raw = bytes(img.data).ljust(131072, b"\x00")
+            out_path = os.path.join(outdir, "opcode-gym-sparc-mame.bin")
+            with open(out_path, "wb") as f:
+                f.write(raw)
+            lst_path = os.path.join(outdir, "opcode-gym-sparc-mame.lst")
+            with open(lst_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(img.listing) + "\n")
+            print(f"Built {out_path} ({len(img.data)}B / 131072B PROM, BSS={img.bss_size}B)")
+        elif fmt == "aout":
+            aout_bytes = build_sparc_aout(
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                base_vaddr=base_vaddr,
+                entry_offset=entry_off,
+                relocs32=img.relocs32,
+            )
+            out_path = os.path.join(outdir, "opcode-gym-sparc-obp.aout")
+            with open(out_path, "wb") as f:
+                f.write(aout_bytes)
+            print(f"Built {out_path} ({len(aout_bytes)} bytes Sun a.out OMAGIC)")
+        elif fmt == "posix_c":
+            c_src = emit_posix_c(
+                arch="sparc",
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                entry_offset=entry_off,
+                relocs=img.relocs32,
+                ptr_bits=32,
+                big_endian=True,
+                rt_posix_template_path=os.path.join(REPO_ROOT, "rt", "posix", "rt_posix.c"),
+            )
+            out_path = os.path.join(outdir, "opcode-gym-sparc-posix.c")
+            with open(out_path, "w", encoding="utf-8") as f:
+                f.write(c_src)
+            print(f"Built {out_path} ({len(c_src)} bytes, {len(img.relocs32)} relocs)")
+
+
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: tools/build.py <alpha|m88k|mips|mipsel|ns32k|ppc|x86_16|all>")
+        print("usage: tools/build.py <alpha|m88k|mips|mipsel|ns32k|ppc|sparc|x86_16|all>")
         return 1
     arch = sys.argv[1]
     if arch == "all":
@@ -585,6 +677,7 @@ def main() -> int:
         build_mips(os.path.join(REPO_ROOT, "build", "mipsel"), big_endian=False)
         build_ns32k(os.path.join(REPO_ROOT, "build", "ns32k"))
         build_ppc(os.path.join(REPO_ROOT, "build", "ppc"))
+        build_sparc(os.path.join(REPO_ROOT, "build", "sparc"))
         build_x86_16(os.path.join(REPO_ROOT, "build", "x86_16"))
         return 0
     outdir = os.path.join(REPO_ROOT, "build", arch)
@@ -605,6 +698,9 @@ def main() -> int:
         return 0
     if arch == "ppc":
         build_ppc(outdir)
+        return 0
+    if arch == "sparc":
+        build_sparc(outdir)
         return 0
     if arch == "x86_16":
         build_x86_16(outdir)

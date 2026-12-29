@@ -1,0 +1,175 @@
+arch: sparc
+manuals:
+  v7: "SPARC Architecture Manual, Version 7 (101482-00, Sep 1988)"
+  v8: "The SPARC Architecture Manual, Version 8 (1992)"
+  v9: "The SPARC Architecture Manual, Version 9 (1994)"
+  sun4c: "SPARCstation 1 / Sun4c S4 Chip Set Reference (960-1043-03)"
+
+items:
+  # --- SPARC V7 Core Integer, Logic, Shifts, MULScc, Tagged, Memory, Control ---
+  sparc.inst.alu:
+    kind: instruction
+    variants: [sparc_v7, sparc_v8, sparc_v9]
+    mode: user
+    spec: "v7/v8 Ch.B (ADD/SUB/ADDcc/SUBcc/ADDX/SUBX/ADDXcc/SUBXcc with exact N,Z,V,C ICC flags, SETHI, %g0 hardwired zero)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.alu.add_sub, int.alu.carry_ext, int.alu.sethi_g0]
+    verified_hw: []
+
+  sparc.inst.logic:
+    kind: instruction
+    variants: [sparc_v7, sparc_v8, sparc_v9]
+    mode: user
+    spec: "v7/v8 Ch.B (AND/ANDN/OR/ORN/XOR/XNOR and cc variants clearing V=0, C=0)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.logic.basic, int.logic.cc_flags]
+    verified_hw: []
+
+  sparc.inst.shift:
+    kind: instruction
+    variants: [sparc_v7, sparc_v8, sparc_v9]
+    mode: user
+    spec: "v7/v8 Ch.B (SLL, SRL, SRA register & immediate shift counts mod 32, sign extension)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.shift.basic]
+    verified_hw: []
+
+  sparc.inst.mulscc_tag:
+    kind: instruction
+    variants: [sparc_v7, sparc_v8, sparc_v9]
+    mode: user
+    spec: "v7/v8 Ch.B (MULScc 32-step Y-register multiply step; TADDcc/TSUBcc tag-bit & overflow V flag; TADDccTV/TSUBccTV trap)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [int.mulscc_tag.mulscc, int.mulscc_tag.tagged]
+    verified_hw: []
+
+  sparc.inst.mem:
+    kind: instruction
+    variants: [sparc_v7, sparc_v8, sparc_v9]
+    mode: user
+    spec: "v7/v8 Ch.B (LDSB/LDUB/LDSH/LDUH/LD/LDD, STB/STH/ST/STD big-endian ordering, LDSTUB atomic byte swap)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [mem.ldst.endian_sign, mem.ldst.ldd_std, mem.ldst.ldstub]
+    verified_hw: []
+
+  sparc.inst.control:
+    kind: instruction
+    variants: [sparc_v7, sparc_v8, sparc_v9]
+    mode: user
+    spec: "v7/v8 Ch.B (All 16 Bicc conditions, branch delay slots & annul bit (,a) taken/untaken, CALL/JMPL linking, SAVE/RESTORE deep windows)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [ctl.flow.bicc_all, ctl.flow.annul, ctl.flow.call_win]
+    verified_hw: []
+
+  # --- SPARC V7/V8 IEEE 754 FPU ---
+  sparc.inst.fpu_arith:
+    kind: instruction
+    variants: [sparc_v7, sparc_v8, sparc_v9]
+    mode: user
+    spec: "v7/v8 Ch.B (FMOVs/FNEGs/FABSs, FADDs/d, FSUBs/d, FMULs/d, FDIVs/d, FiTOs/d, FsTOi/d, FdTOi/s)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.v7.arith_s, fp.v7.arith_d, fp.v7.cvt]
+    verified_hw: []
+
+  sparc.inst.fpu_cmp_fsr:
+    kind: instruction
+    variants: [sparc_v7, sparc_v8, sparc_v9]
+    mode: user
+    spec: "v7/v8 Ch.B (FCMPs/d ordered & unordered NaN, all 16 FBfcc conditions, all 4 FSR.RD rounding modes RN/RZ/RP/RM, sticky FSR.aexc NV/OF/UF/DZ/NX)"
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [fp.v7.cmp_fbfcc, fp.v7.fsr_rd, fp.v7.fsr_aexc]
+    verified_hw: []
+
+  # --- SPARC V8 Extensions ---
+  sparc.inst.v8_muldiv:
+    kind: instruction
+    variants: [sparc_v8, sparc_v9]
+    mode: user
+    spec: "v8 Ch.B (UMUL/SMUL/UMULcc/SMULcc 64-bit Y:rd, UDIV/SDIV/UDIVcc/SDIVcc with 32-bit overflow saturation & V=1, SWAP, STBAR)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [cpu.v8.mul, cpu.v8.div_sat, cpu.v8.swap_stbar]
+    verified_hw: []
+
+  sparc.inst.v8_fpu:
+    kind: instruction
+    variants: [sparc_v8, sparc_v9]
+    mode: user
+    spec: "v8 Ch.B (FSQRTs, FSQRTd, and FSMULD single*single->exact double)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.v8.fsqrt, cpu.v8.fsmuld]
+    verified_hw: []
+
+  # --- SPARC V8+ / V9 32-bit User Extensions ---
+  sparc.inst.v9_int64:
+    kind: instruction
+    variants: [sparc_v9]
+    mode: user
+    spec: "v9 Ch.A (64-bit MULX/UDIVX/SDIVX, SLLX/SRLX/SRAX, LDX/STX/LDSW, POPC, CAS atomic compare-and-swap, RDCCR/WRCCR)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.v9.alu64, cpu.v9.mem64_cas]
+    verified_hw: []
+
+  sparc.inst.v9_pred:
+    kind: instruction
+    variants: [sparc_v9]
+    mode: user
+    spec: "v9 Ch.A (MOVcc %icc/%xcc/%fcc0, MOVr, BPcc, BPr, FMOVcc, FMOVr, FBPcc, FsTOx/FdTOx/FxTOs/FxTOd)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.v9.mov_br, cpu.v9.fp9]
+    verified_hw: []
+
+  # --- SPARC Supervisor & Untested Optional Extensions ---
+  sparc.inst.sup:
+    kind: instruction
+    variants: [sparc_v7, sparc_v8]
+    mode: priv
+    spec: "v7/v8 Ch.4-7 (RDPSR/WRPSR, RDWIM/WRWIM, RDTBR, RETT, TA software trap, FP_DISABLED EF=0 trap, hardware window overflow/underflow traps, LDA/STA ASI)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [cpu.sup.regs_asi, cpu.sup.win_traps, cpu.sup.traps_priv]
+    verified_hw: []
+
+  sparc.inst.fpu_quad:
+    kind: instruction
+    variants: [sparc_v8, sparc_v9]
+    mode: user
+    spec: "v8/v9 Ch.B (128-bit quad-precision FADDq/FSUBq/FMULq/FDIVq/FSQRTq — typically kernel-emulated on hardware)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  sparc.inst.vis:
+    kind: instruction
+    variants: [sparc_v9]
+    mode: user
+    spec: "UltraSPARC VIS 1/2 SIMD instructions (FALIGNDATA, FPADD16, FPMUL8x16, etc.)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  # --- Architectural Behaviors ---
+  sparc.behav.windows:
+    kind: behavior
+    variants: [sparc_v7, sparc_v8, sparc_v9]
+    mode: user
+    spec: "v7/v8 Ch.4 (Register windows %g/%o/%l/%i rotation across SAVE/RESTORE, spill/fill beyond NWINS)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [ctl.flow.call_win, cpu.sup.win_traps]
+    verified_hw: []
+
+  sparc.behav.delay_annul:
+    kind: behavior
+    variants: [sparc_v7, sparc_v8, sparc_v9]
+    mode: user
+    spec: "v7/v8 Ch.5 (Branch delay slot execution & annul bit ,a semantics on conditional vs BA/BN)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [ctl.flow.annul]
+    verified_hw: []
+
+  sparc.behav.traps:
+    kind: behavior
+    variants: [sparc_v7, sparc_v8, sparc_v9]
+    mode: user
+    spec: "v7/v8 Ch.7 (Hardware/user traps: illegal_instruction tt=2, mem_address_not_aligned tt=7, tag_overflow tt=0x0A, division_by_zero tt=0x2A)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [trap.user.exc, trap.v8.div0]
+    verified_hw: []

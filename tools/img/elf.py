@@ -14,6 +14,8 @@ EM_MIPS = 8
 EM_PPC = 20
 EM_88K = 5
 EM_NS32K = 97
+EM_SPARC = 2
+EM_SPARC32PLUS = 18
 
 
 def build_elf64(
@@ -167,6 +169,7 @@ def build_elf32(
     symbols: dict[str, int],
     machine: int = EM_88K,
     big_endian: bool = True,
+    page_align: int = 0x1000,
 ) -> bytes:
     """Emit a static ELF32 executable with base_vaddr applied to all relocs32."""
     end = ">" if big_endian else "<"
@@ -177,7 +180,7 @@ def build_elf32(
         (val,) = struct.unpack_from(end + "I", buf, off)
         struct.pack_into(end + "I", buf, off, (val + base_vaddr) & 0xffffffff)
 
-    file_off = 0x1000
+    file_off = page_align
     filesz = len(buf)
     memsz = filesz + bss_size
 
@@ -239,7 +242,7 @@ def build_elf32(
         filesz,
         memsz,
         7,          # PF_R|PF_W|PF_X
-        0x1000,
+        page_align,
     )
 
     shdrs = bytearray()
