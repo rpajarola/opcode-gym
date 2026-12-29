@@ -31,6 +31,10 @@ FPRS = {f"f{i}": i for i in range(32)}
 FPRS.update({f"%f{i}": i for i in range(32)})
 FPRS.update({str(i): i for i in range(32)})
 
+VREGS = {f"v{i}": i for i in range(32)}
+VREGS.update({f"%v{i}": i for i in range(32)})
+VREGS.update({str(i): i for i in range(32)})
+
 SPRS = {
     "mq": 0, "xer": 1, "rtcu": 4, "rtcl": 5, "dec_u": 6, "lr": 8, "ctr": 9,
     "dsisr": 18, "dar": 19, "dec": 22, "sdr1": 25, "srr0": 26, "srr1": 27,
@@ -52,6 +56,13 @@ def parse_fpr(tok: str) -> int:
     if t not in FPRS:
         raise ValueError(f"invalid PPC FPR: {tok!r}")
     return FPRS[t]
+
+
+def parse_vreg(tok: str) -> int:
+    t = tok.strip().lower()
+    if t not in VREGS:
+        raise ValueError(f"invalid PPC AltiVec reg: {tok!r}")
+    return VREGS[t]
 
 
 def parse_spr(tok: str) -> int:
@@ -175,6 +186,16 @@ FP_X_2 = {
     "frsp": 12, "fctiw": 14, "fctiwz": 15, "fcir": 14, "fcirz": 15,
     "fneg": 40, "fmr": 72, "fnabs": 136, "fabs": 264,
 }
+
+# AltiVec / VMX (op 31 memory, op 4 VX/VA forms)
+VMX_MEM_3 = {"lvx": 103, "stvx": 231}
+VMX_VX_3 = {
+    "vaddubm": 0, "vaddfp": 10, "vsubfp": 74, "vadduwm": 128,
+    "vcmpequw": 134, "vmrghw": 140, "vaddubs": 512,
+    "vand": 1028, "vsubuwm": 1152, "vor": 1156, "vxor": 1220,
+}
+VMX_VX_SPLT = {"vspltisb": 780, "vspltisw": 908}
+VMX_VA_4 = {"vperm": 43, "vmaddfp": 46}
 
 
 # ---------------------------------------------------------------------------
@@ -799,12 +820,24 @@ class PpcAssembler:
             imm, _ = _eval_expr(args[2], symbols, local_labels, cur_pos)
             return [enc_d(D_ALU_RS_RA[mnem], parse_gpr(args[1]), parse_gpr(args[0]), imm)]
 
-        # X-form indexed memory (rt/rs, ra, rb) & indexed FP memory
+        # X-form indexed memory (rt/rs, ra, rb) & indexed FP/VMX memory
         if mnem in X_MEM_3:
             rc = 1 if mnem.endswith(".") else 0
             return [enc_x(31, parse_gpr(args[0]), parse_gpr(args[1]), parse_gpr(args[2]), X_MEM_3[mnem], rc)]
         if mnem in X_FPMEM_3:
             return [enc_x(31, parse_fpr(args[0]), parse_gpr(args[1]), parse_gpr(args[2]), X_FPMEM_3[mnem], 0)]
+        if mnem in VMX_MEM_3:
+            return [enc_x(31, parse_vreg(args[0]), parse_gpr(args[1]), parse_gpr(args[2]), VMX_MEM_3[mnem], 0)]
+        if mnem in VMX_VX_3:
+            return [(4 << 26) | (parse_vreg(args[0]) << 21) | (parse_vreg(args[1]) << 16) | (parse_vreg(args[2]) << 11) | VMX_VX_3[mnem]]
+        if mnem in VMX_VX_SPLT:
+            simm, _ = _eval_expr(args[1], symbols, local_labels, cur_pos)
+            return [(4 << 26) | (parse_vreg(args[0]) << 21) | (_u(simm, 5) << 16) | VMX_VX_SPLT[mnem]]
+        if mnem in VMX_VA_4:
+            if mnem == "vmaddfp":
+                # vmaddfp vD, vA, vC, vB -> vA * vC + vB (vB in bits 16..20, vC in bits 21..25)
+                return [(4 << 26) | (parse_vreg(args[0]) << 21) | (parse_vreg(args[1]) << 16) | (parse_vreg(args[3]) << 11) | (parse_vreg(args[2]) << 6) | VMX_VA_4[mnem]]
+            return [(4 << 26) | (parse_vreg(args[0]) << 21) | (parse_vreg(args[1]) << 16) | (parse_vreg(args[2]) << 11) | (parse_vreg(args[3]) << 6) | VMX_VA_4[mnem]]
 
         # Check optional '.' / 'o' suffixes for XO and X-log ops
         rc = 1 if mnem.endswith(".") else 0

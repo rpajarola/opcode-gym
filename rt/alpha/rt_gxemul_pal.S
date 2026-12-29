@@ -100,6 +100,10 @@
 	lda	$2, OG_TRAP_FEN($31)
 	br	$31, pal_common
 
+/* Vector 0x3180: CALL_PAL IMB (fn 0x86 -> 0x3000 + (6 << 6)) */
+.org 0x3180
+	hw_rei
+
 /* Common PAL exception handler: r1 = vector, r2 = OG_TRAP_* kind */
 .org 0x3800
 pal_common:

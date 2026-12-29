@@ -203,11 +203,21 @@ m88k_trap_common:
 	/* vector (+16..+23) */
 	st	r0, r4, 16
 	st	r2, r4, 20
-	/* pc = SXIP & ~3 (+24..+31) */
+	/* pc = SXIP & ~3 (+24..+31); detect .n delay-slot jump target (SNIP - SXIP == 12) */
 	ldcr	r6, sxip
 	clr	r6, r6, 2<0>
 	st	r0, r4, 24
 	st	r6, r4, 28
+	cmp	r7, r2, 128
+	bb0	eq, r7, .Lno_dslot
+	ldcr	r7, snip
+	clr	r7, r7, 2<0>
+	subu	r7, r7, r6
+	cmp	r7, r7, 12
+	bb0	eq, r7, .Lno_dslot
+	or	r2, r2, 0x1000
+	st	r2, r4, 20
+.Lno_dslot:
 	/* addr = DMA0 (+32..+39) */
 	ldcr	r6, dma0
 	st	r0, r4, 32
@@ -248,6 +258,7 @@ v_priv:		or r2, r0, 6;   br.n m88k_trap_common; or r3, r0, OG_TRAP_PRIV
 v_bounds:	or r2, r0, 7;   br.n m88k_trap_common; or r3, r0, OG_TRAP_ARITH
 v_divzero:	or r2, r0, 8;   br.n m88k_trap_common; or r3, r0, OG_TRAP_ARITH
 v_intovf:	or r2, r0, 9;   br.n m88k_trap_common; or r3, r0, OG_TRAP_ARITH
+v_error:	or r2, r0, 10;  br.n m88k_trap_common; or r3, r0, OG_TRAP_OTHER
 v_sfu1p:	or r2, r0, 114; br.n m88k_trap_common; or r3, r0, OG_TRAP_ARITH
 v_sfu1i:	or r2, r0, 115; br.n m88k_trap_common; or r3, r0, OG_TRAP_ARITH
 v_t128:		or r2, r0, 128; br.n m88k_trap_common; or r3, r0, OG_TRAP_OTHER
@@ -267,7 +278,7 @@ m88k_vbr:
 	br v_bounds;        nop			/* 7: bounds check */
 	br v_divzero;       nop			/* 8: illegal integer divide */
 	br v_intovf;        nop			/* 9: integer overflow */
-	br m88k_trap_fatal; nop			/* 10: error */
+	br v_error;         nop			/* 10: error (SFRZ=1) */
 	/* Vectors 11..113: 103 * 8 = 824 bytes */
 	.space 824
 	br v_sfu1p;         nop			/* 114: SFU1 precise */

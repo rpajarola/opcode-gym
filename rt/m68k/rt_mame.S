@@ -308,6 +308,14 @@ mame_trap_resume:
 	move.l	12(a0), 36(a4)			/* trap->addr */
 	move.l	4(a0), 44(a4)			/* trap->status = SR */
 	move.l	16(a0), 52(a4)			/* trap->extra0 = fmt/vec word */
+	/* For TRAP #4 (vec 36), pack 68010+ format/vector word into upper 16 bits of trap->vector */
+	cmpi.l	#36, d0
+	bne.s	1f
+	move.l	16(a0), d1
+	swap	d1
+	or.l	d0, d1
+	move.l	d1, 20(a4)
+1:
 
 	/* Map M68k vector -> OG_TRAP_* */
 	moveq	#7, d1				/* OG_TRAP_OTHER */

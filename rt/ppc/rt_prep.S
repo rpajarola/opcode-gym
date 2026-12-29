@@ -27,9 +27,10 @@ _start:
 	subf	r30, r11, r30
 	ldaddr	r1, prep_stack_top
 
-	/* Enable FPU (MSR.FP = 0x2000), clear MSR.IP (0x40 -> vectors at 0x0000) */
+	/* Enable FPU (MSR.FP = 0x2000) & AltiVec (MSR.VEC = 0x02000000), clear MSR.IP (0x40 -> vectors at 0x0000) */
 	mfmsr	r3
 	ori	r3, r3, 0x2000
+	oris	r3, r3, 0x0200
 	ld32	r4, 0xffffffbf
 	and	r3, r3, r4
 	mtmsr	r3

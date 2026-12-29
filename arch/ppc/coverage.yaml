@@ -258,8 +258,8 @@ items:
     variants: [mpc7400, ppc970]
     mode: user
     spec: "AltiVec Technology Programming Environments Manual"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: partial, trap: n/a }
+    tests: [vec.altivec]
     verified_hw: []
 
   # --- Architectural Behaviors & Traps ---
@@ -286,8 +286,8 @@ items:
     variants: [power1, power2, ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: priv
     spec: "pem §6.4.6 (Alignment exception 0x0600 on unaligned lwarx/stwcx./FP/dcbz)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [behav.unalign]
     verified_hw: []
 
   ppc.behav.mmu_bat_sr:
@@ -304,8 +304,8 @@ items:
     variants: [ppc601, ppc603, ppc604, ppc750, mpc7400, ppc970]
     mode: priv
     spec: "pem §5 & Table 4-32 (dcbz, dcbf, dcbst, dcbt, dcbtst, icbi self-modifying code sequence)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [behav.cache_smc]
     verified_hw: []
 
   ppc.behav.gen_guard:

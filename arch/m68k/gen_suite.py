@@ -1653,12 +1653,40 @@ def build_m68k_suite() -> tuple[str, dict]:
         _case("thk_priv_move_sr_user", "priv.m68k.move_sr_68k.user_ok", "m68k.inst.supervisor",
               _enc("move sr, d0"), exp0=33, exp_trap=OG_TRAP_OTHER),
     ])
-    # 68010+ supervisor checks
+    sb.add_thunk("thk_priv_trap4_fmt", [
+        "\ttrap\t#4",
+        "\trts",
+    ])
+    sb.add_thunk("thk_m68k_smc", [
+        "\tmovea.l\t4(sp), a0",
+        "\tmove.l\ta0, -(sp)",
+        "\tmovea.l\t44(a0), a1",          # scratch
+        "\tmove.w\t#0x7055, 0(a1)",      # moveq #0x55, d0
+        "\tmove.w\t#0x4e75, 2(a1)",      # rts
+        "\tjsr\t(a1)",                   # warm I-cache / TB with 0x55
+        "\tmovea.l\t(sp), a0",
+        "\tmovea.l\t44(a0), a1",
+        "\tmove.w\t#0x7022, 0(a1)",      # patch to moveq #0x22, d0
+        "\tnop",                         # synchronize pipeline
+        "\tjsr\t(a1)",                   # must return 0x22
+        "\tmovea.l\t(sp)+, a0",
+        "\tclr.l\t24(a0)",
+        "\tmove.l\td0, 28(a0)",
+        "\trts",
+    ])
+    sb.add_group("behav.smc", 0, 0, 0, [
+        _case("thk_m68k_smc", "behav.smc.0", "m68k.behav.traps",
+              0x7022, exp0=0x22),
+    ])
+
+    # 68010+ supervisor checks (incl. Format 0 stack frame format/vector word 0x0090 on TRAP #4)
     sb.add_group("priv.m68k_68010p", CAP_SUPERVISOR | CAP_68010, 0, 1, [
         _case("thk_priv_movec", "priv.m68k.movec_vbr.sfc", "m68k.inst.supervisor",
               _enc("movec sfc, d0"), exp0=5),
         _case("thk_priv_move_sr_user", "priv.m68k.move_sr_68k.priv_viol", "m68k.inst.supervisor",
               _enc("move sr, d0"), exp0=8, exp_trap=OG_TRAP_PRIV),
+        _case("thk_priv_trap4_fmt", "priv.m68k.frame_fmt.trap4", "m68k.behav.traps",
+              _enc("trap #4"), exp0=0x00900024, exp_trap=OG_TRAP_OTHER),
     ])
     # 68000/68010 odd-word Address Error (excl CAP_68020)
     sb.add_group("priv.m68k_align", CAP_SUPERVISOR, CAP_68020, 1, [

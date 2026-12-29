@@ -40,6 +40,7 @@ CAP_PPC_PRIV = 1 << 6     # Supervisor mode
 CAP_PPC_TRAPS = 1 << 7    # Trap recovery handler available
 CAP_POWER2 = 1 << 8       # POWER2 / P2SC (lfq/stfq quad FP + fcir/fcirz)
 CAP_FSQRT = 1 << 9        # Hardware fsqrt (POWER2, PPC970)
+CAP_ALTIVEC = 1 << 10     # AltiVec / VMX SIMD (MPC7400/7410/7450/7455/PPC970)
 
 # OG_TRAP_* constants (matching core/harness.h)
 OG_TRAP_NONE = 0
@@ -305,27 +306,31 @@ ppc_detect_priv:
 62:
 	cmplwi	r9, 0x000c
 	bne	63f
+	ori	r8, r8, 0x0400			/* CAP_ALTIVEC on MPC7400 */
 	ldaddr	r7, str_cpu_7400
 	b	9f
 63:
 	cmplwi	r9, 0x800c
 	bne	64f
+	ori	r8, r8, 0x0400			/* CAP_ALTIVEC on MPC7410 */
 	ldaddr	r7, str_cpu_7410
 	b	9f
 64:
 	cmplwi	r9, 0x8000
 	bne	65f
+	ori	r8, r8, 0x0400			/* CAP_ALTIVEC on MPC7450 */
 	ldaddr	r7, str_cpu_7450
 	b	9f
 65:
 	cmplwi	r9, 0x8001
 	bne	7f
+	ori	r8, r8, 0x0400			/* CAP_ALTIVEC on MPC7455 */
 	ldaddr	r7, str_cpu_7455
 	b	9f
 7:
 	cmplwi	r9, 0x0039
 	bne	8f
-	ori	r8, r8, 0x0200			/* CAP_FSQRT on PPC970 */
+	ori	r8, r8, 0x0600			/* CAP_FSQRT | CAP_ALTIVEC on PPC970 */
 	li	r10, 64
 	stw	r10, 52(r3)			/* word_bits = 64 for PPC970 */
 	ldaddr	r7, str_cpu_970
@@ -2504,6 +2509,137 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
     ])
     sb.add_group("guard.ppc_hints", CAP_PPC_BASE | CAP_PPC_ISA, 0, 0, [
         _case("thk_ppc_g_hints", "guard.ppc_hints.lwsync_dcbt", "ppc.behav.gen_guard", 0x7c2004ac, exp0=0x5a),
+    ])
+
+    # 12. Alignment exception (0x0600 on unaligned lwarx/stwcx.)
+    sb.add_thunk("thk_ppc_unalign_lwarx", [
+        "\tlwz\tr4, 44(r3)",
+        "\taddi\tr4, r4, 1",
+        "\tlwarx\tr5, r0, r4",           # unaligned reservation load -> 0x0600 Alignment
+        "\tblr",
+    ])
+    sb.add_thunk("thk_ppc_unalign_stwcx", [
+        "\tlwz\tr4, 44(r3)",
+        "\taddi\tr4, r4, 2",
+        "\tstwcx.\tr5, r0, r4",          # unaligned reservation store -> 0x0600 Alignment
+        "\tblr",
+    ])
+    sb.add_group("behav.unalign", CAP_PPC_BASE | CAP_PPC_ISA | CAP_PPC_TRAPS, 0, 0, [
+        _case("thk_ppc_unalign_lwarx", "behav.unalign.lwarx", "ppc.behav.unalign_access",
+              _encode_one("lwarx r5, r0, r4"), exp0=0x0600, exp_trap=OG_TRAP_UNALIGN),
+        _case("thk_ppc_unalign_stwcx", "behav.unalign.stwcx", "ppc.behav.unalign_access",
+              _encode_one("stwcx. r5, r0, r4"), exp0=0x0600, exp_trap=OG_TRAP_UNALIGN),
+    ])
+
+    # 13. Cache ops (dcbz, dcbst, dcbf, dcbt, dcbtst, icbi) & self-modifying code
+    sb.add_thunk("thk_ppc_dcbz", [
+        "\tlwz\tr4, 44(r3)",
+        "\taddi\tr4, r4, 255",
+        "\trlwinm\tr4, r4, 0, 0, 24",    # 128-byte aligned inside scratch
+        "\tld32\tr5, 0xa5a5a5a5",
+        "\tstw\tr5, 0(r4)", "\tstw\tr5, 12(r4)", "\tstw\tr5, 28(r4)",
+        "\tdcbz\tr0, r4",                # zeroes entire cache line (at least 32 bytes)
+        "\tlwz\tr6, 0(r4)", "\tlwz\tr7, 12(r4)", "\tlwz\tr8, 28(r4)",
+        "\tor\tr6, r6, r7", "\tor\tr6, r6, r8",
+        "\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
+    sb.add_thunk("thk_ppc_smc", [
+        "\tmflr\tr0", "\tstwu\tr1, -32(r1)", "\tstw\tr0, 16(r1)", "\tstw\tr3, 20(r1)",
+        "\tlwz\tr4, 44(r3)", "\taddi\tr4, r4, 384",
+        "\tld32\tr5, 0x38c00055",        # li r6, 0x0055
+        "\tstw\tr5, 0(r4)",
+        "\tld32\tr5, 0x4e800020",        # blr
+        "\tstw\tr5, 4(r4)",
+        "\tdcbst\tr0, r4", "\tsync", "\ticbi\tr0, r4", "\tisync",
+        "\tmtctr\tr4", "\tbctrl",        # warm I-cache / TB with 0x55
+        "\tlwz\tr3, 20(r1)", "\tlwz\tr4, 44(r3)", "\taddi\tr4, r4, 384",
+        "\tld32\tr5, 0x38c01122",        # patch to li r6, 0x1122
+        "\tstw\tr5, 0(r4)",
+        "\tdcbst\tr0, r4", "\tsync", "\ticbi\tr0, r4", "\tisync",
+        "\tdcbt\tr0, r4", "\tdcbtst\tr0, r4",
+        "\tmtctr\tr4", "\tbctrl",        # must return r6 = 0x1122
+        "\tlwz\tr3, 20(r1)", "\tlwz\tr4, 44(r3)", "\taddi\tr4, r4, 384",
+        "\tdcbf\tr0, r4", "\tsync",
+        "\tli\tr0, 0", "\tstw\tr0, 24(r3)", "\tstw\tr6, 28(r3)",
+        "\tlwz\tr0, 16(r1)", "\tmtlr\tr0", "\taddi\tr1, r1, 32", "\tblr",
+    ])
+    sb.add_group("behav.cache_smc", CAP_PPC_BASE | CAP_PPC_ISA, 0, 0, [
+        _case("thk_ppc_dcbz", "behav.cache_smc.dcbz", "ppc.behav.cache_dcbz_smc",
+              _encode_one("dcbz r0, r4"), exp0=0),
+        _case("thk_ppc_smc", "behav.cache_smc.icbi_smc", "ppc.behav.cache_dcbz_smc",
+              _encode_one("icbi r0, r4"), exp0=0x1122),
+    ])
+
+    # 14. AltiVec / VMX SIMD (MPC7400/7410/7450/7455/PPC970; gated on CAP_ALTIVEC)
+    sb.add_thunk("thk_vmx_int", [
+        "\tlwz\tr4, 44(r3)", "\taddi\tr4, r4, 512",
+        "\trlwinm\tr4, r4, 0, 0, 27",    # 16-byte aligned
+        "\tld32\tr5, 0xf0102030", "\tstw\tr5, 0(r4)",
+        "\tld32\tr5, 0x01020304", "\tstw\tr5, 4(r4)",
+        "\tld32\tr5, 0x11223344", "\tstw\tr5, 8(r4)",
+        "\tld32\tr5, 0x55667788", "\tstw\tr5, 12(r4)",
+        "\taddi\tr6, r4, 16",
+        "\tld32\tr5, 0x20010203", "\tstw\tr5, 0(r6)",
+        "\tld32\tr5, 0x01010101", "\tstw\tr5, 4(r6)",
+        "\tld32\tr5, 0x00000001", "\tstw\tr5, 8(r6)",
+        "\tld32\tr5, 0x00000002", "\tstw\tr5, 12(r6)",
+        "\tlvx\tv1, r0, r4",
+        "\tlvx\tv2, r0, r6",
+        "\tvadduwm\tv3, v1, v2",
+        "\tvsubuwm\tv4, v3, v2",
+        "\tvxor\tv5, v4, v1",            # must be 0
+        "\tvaddubs\tv6, v1, v2",         # byte 0 saturates 0xf0+0x20 -> 0xff -> word0 = 0xff112233
+        "\tvspltisw\tv7, 3",
+        "\tvcmpequw\tv8, v7, v7",        # all 0xffffffff
+        "\tvor\tv6, v6, v5",
+        "\tvand\tv6, v6, v8",
+        "\taddi\tr7, r4, 32",
+        "\tstvx\tv6, r0, r7",
+        "\tlwz\tr8, 0(r7)",              # 0xff112233
+        "\tlwz\tr9, 4(r7)",              # 0x02030405
+        "\tstw\tr8, 24(r3)", "\tstw\tr9, 28(r3)", "\tblr",
+    ])
+    sb.add_thunk("thk_vmx_fp_perm", [
+        "\tlwz\tr4, 44(r3)", "\taddi\tr4, r4, 512",
+        "\trlwinm\tr4, r4, 0, 0, 27",
+        # v1 = [2.0f, 3.0f, 4.0f, 5.0f]
+        "\tld32\tr5, 0x40000000", "\tstw\tr5, 0(r4)",
+        "\tld32\tr5, 0x40400000", "\tstw\tr5, 4(r4)",
+        "\tld32\tr5, 0x40800000", "\tstw\tr5, 8(r4)",
+        "\tld32\tr5, 0x40a00000", "\tstw\tr5, 12(r4)",
+        # v2 = [10.0f, 10.0f, 10.0f, 10.0f]
+        "\taddi\tr6, r4, 16",
+        "\tld32\tr5, 0x41200000",
+        "\tstw\tr5, 0(r6)", "\tstw\tr5, 4(r6)", "\tstw\tr5, 8(r6)", "\tstw\tr5, 12(r6)",
+        # v3 = [0.5f, 2.0f, 3.0f, 4.0f]
+        "\taddi\tr7, r4, 32",
+        "\tld32\tr5, 0x3f000000", "\tstw\tr5, 0(r7)",
+        "\tld32\tr5, 0x40000000", "\tstw\tr5, 4(r7)",
+        "\tld32\tr5, 0x40400000", "\tstw\tr5, 8(r7)",
+        "\tld32\tr5, 0x40800000", "\tstw\tr5, 12(r7)",
+        "\tlvx\tv1, r0, r4", "\tlvx\tv2, r0, r6", "\tlvx\tv3, r0, r7",
+        "\tvmaddfp\tv4, v1, v3, v2",     # v1 * v3 + v2 = [11.0f, 16.0f, 22.0f, 30.0f]
+        "\tvaddfp\tv5, v1, v2",          # [12.0f, 13.0f, 14.0f, 15.0f]
+        "\tvmrghw\tv6, v4, v5",          # [11.0f (0x41300000), 12.0f, 16.0f (0x41800000), 13.0f]
+        # Also test vperm: select word 0 from v6 (bytes 0..3) and word 2 from v6 (bytes 8..11)
+        "\taddi\tr8, r4, 48",
+        "\tld32\tr5, 0x00010203", "\tstw\tr5, 0(r8)",
+        "\tld32\tr5, 0x08090a0b", "\tstw\tr5, 4(r8)",
+        "\tld32\tr5, 0x04050607", "\tstw\tr5, 8(r8)",
+        "\tld32\tr5, 0x0c0d0e0f", "\tstw\tr5, 12(r8)",
+        "\tlvx\tv7, r0, r8",
+        "\tvperm\tv8, v6, v6, v7",
+        "\taddi\tr9, r4, 64",
+        "\tstvx\tv8, r0, r9",
+        "\tlwz\tr5, 0(r9)",              # 0x41300000 (11.0f)
+        "\tlwz\tr6, 4(r9)",              # 0x41800000 (16.0f)
+        "\tstw\tr5, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+    ])
+    sb.add_group("vec.altivec", CAP_PPC_BASE | CAP_ALTIVEC, 0, 0, [
+        _case("thk_vmx_int", "vec.altivec.int_sat_logic", "ppc.inst.altivec",
+              _encode_one("vaddubs v6, v1, v2"), exp0=0xff11223302030405),
+        _case("thk_vmx_fp_perm", "vec.altivec.fp_madd_perm", "ppc.inst.altivec",
+              _encode_one("vmaddfp v4, v1, v3, v2"), exp0=0x4130000041800000),
     ])
 
     cov = load_coverage("ppc")

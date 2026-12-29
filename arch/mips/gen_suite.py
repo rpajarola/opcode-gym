@@ -26,6 +26,7 @@ CAP_MIPS_BASE = 1 << 0
 CAP_MIPS_FPU = 1 << 1
 CAP_MIPS_III = 1 << 2
 CAP_MIPS_II = 1 << 3
+CAP_MIPS_IV = 1 << 4
 CAP_MIPS_TRAPS = 1 << 7
 
 # OG_TRAP_* constants (matching core/harness.h)
@@ -227,17 +228,23 @@ mips_detect_priv:
 	srl	$t7, $t0, 16
 	andi	$t7, $t7, 0xff			/* CompanyID = PRId<23:16> */
 
-	/* CompanyID != 0 => MIPS32/MIPS64 architecture: check CP0 Config.AT<14:13> */
+	/* CompanyID != 0 => MIPS32/MIPS64 architecture: check CP0 Config.AT<14:13> and AR<12:10> */
 	beq	$t7, $zero, .Llegacy_prid
 	nop
 	ori	$t4, $t4, 0x08			/* MIPS32/64 always includes MIPS II */
 	mfc0	$t6, $16			/* CP0 Config */
 	nop
+	srl	$t7, $t6, 10
+	andi	$t7, $t7, 7			/* AR: 0=R1, 1=R2 */
+	beq	$t7, $zero, .Lchk_at
+	nop
+	ori	$t4, $t4, 0x10			/* MIPS32r2/64r2 supports MIPS IV movz/movn/pref/madd/recip */
+.Lchk_at:
 	srl	$t6, $t6, 13
 	andi	$t6, $t6, 3			/* AT: 0=MIPS32, 1/2=MIPS64 */
 	beq	$t6, $zero, 2f
 	nop
-	ori	$t4, $t4, 0x04			/* CAP_MIPS_III (64-bit) */
+	ori	$t4, $t4, 0x14			/* CAP_MIPS_III (0x04) | CAP_MIPS_IV (0x10) */
 	addiu	$t3, $zero, 64
 	sw	$t3, 48 + LO_OFF($a0)		/* word_bits = 64 */
 	b	2f
@@ -251,6 +258,18 @@ mips_detect_priv:
 	ori	$t4, $t4, 0x0c			/* CAP_MIPS_III (4) | CAP_MIPS_II (8) */
 	addiu	$t3, $zero, 64
 	sw	$t3, 48 + LO_OFF($a0)		/* word_bits = 64 */
+	/* R10000 (0x09), R8000 (0x10), R5000 (0x23) support MIPS IV (0x10) */
+	addiu	$t6, $zero, 9
+	beq	$t5, $t6, .Lset_mips4
+	nop
+	addiu	$t6, $zero, 0x10
+	beq	$t5, $t6, .Lset_mips4
+	nop
+	addiu	$t6, $zero, 0x23
+	bne	$t5, $t6, 2f
+	nop
+.Lset_mips4:
+	ori	$t4, $t4, 0x10			/* CAP_MIPS_IV */
 2:
 	sw	$zero, 0 + HI_OFF($a0)
 	sw	$t4, 0 + LO_OFF($a0)		/* caps */
@@ -281,6 +300,13 @@ mips_detect_priv:
 	b	9f
 	nop
 3:
+	addiu	$t6, $zero, 9
+	bne	$t5, $t6, 4f
+	nop
+	ldaddr	$t3, str_cpu_r10000
+	b	9f
+	nop
+4:
 	ldaddr	$t3, str_cpu_mips_other
 9:
 	sw	$t3, 68($a0)			/* cpu_name */
@@ -297,6 +323,7 @@ str_cpu_r2000:       .asciz "r2000"
 str_cpu_r3000:       .asciz "r3000"
 str_cpu_r4000:       .asciz "r4000"
 str_cpu_r4400:       .asciz "r4400"
+str_cpu_r10000:      .asciz "r10000"
 str_cpu_mips_other:  .asciz "mips-other"
 .text
 """
@@ -1140,6 +1167,186 @@ def build_mips_suite(big_endian: bool = True, seed: int = 0x30004400) -> tuple[s
     sb.add_group("guard.mips2_sync", CAP_MIPS_BASE | CAP_MIPS_II, 0, 0, [
         _case("thk_g_sync", "guard.mips2_sync.nop_ok", "mips.behav.gen_guard",
               0x0000000f, exp0=0x5a),
+    ])
+
+    # 11. MIPS III 64-bit FPU (dmfc1/dmtc1, cvt.l, round/trunc/ceil/floor.l)
+    m3fp_cases = []
+    sb.add_thunk("thk_m3_dmtc1_dmfc1", [
+        "\tld\t$t0, 0($a0)", "\tnop",
+        "\tdmtc1\t$t0, $f4", "\tnop",
+        "\tdmfc1\t$t1, $f4", "\tnop",
+        "\tsd\t$t1, 24($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    m3fp_cases.append(_case("thk_m3_dmtc1_dmfc1", "mips3.fpu.dmtc1_dmfc1.0", "mips.inst.mips3_fpu",
+                            enc("dmtc1 $t0, $f4"), in0=0x0123456789abcdef, exp0=0x0123456789abcdef))
+
+    sb.add_thunk("thk_m3_cvt_dl", [
+        "\tldc1\t$f0, 0($a0)", "\tnop", "\tcvt.d.l\t$f2, $f0", "\tsdc1\t$f2, 24($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_thunk("thk_m3_cvt_sl", [
+        "\tldc1\t$f0, 0($a0)", "\tnop", "\tcvt.s.l\t$f2, $f0",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tswc1\t$f2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_thunk("thk_m3_cvt_ld", [
+        "\tctc1\t$zero, $31", "\tnop", "\tldc1\t$f0, 0($a0)", "\tnop",
+        "\tcvt.l.d\t$f2, $f0", "\tsdc1\t$f2, 24($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    m3fp_cases.append(_case("thk_m3_cvt_dl", "mips3.fpu.cvt_dl.0", "mips.inst.mips3_fpu",
+                            enc("cvt.d.l $f2, $f0"), in0=(-42) & MASK64, exp0=f64_bits(-42.0)))
+    m3fp_cases.append(_case("thk_m3_cvt_sl", "mips3.fpu.cvt_sl.0", "mips.inst.mips3_fpu",
+                            enc("cvt.s.l $f2, $f0"), in0=1000000, exp0=f32_bits(1000000.0)))
+    m3fp_cases.append(_case("thk_m3_cvt_ld", "mips3.fpu.cvt_ld.0", "mips.inst.mips3_fpu",
+                            enc("cvt.l.d $f2, $f0"), in0=f64_bits(5000000000.0), exp0=5000000000))
+
+    for mnem, mode in [("trunc.l.d", RND_CHOPPED), ("round.l.d", RND_NORMAL),
+                       ("ceil.l.d", RND_PLUS), ("floor.l.d", RND_MINUS)]:
+        tname = f"thk_m3_{_san(mnem)}"
+        sb.add_thunk(tname, [
+            "\tldc1\t$f0, 0($a0)", "\tnop", f"\t{mnem}\t$f2, $f0",
+            "\tsdc1\t$f2, 24($a0)", "\tjr\t$ra", "\tnop",
+        ])
+        v, _ = ieee_t_decode(f64_bits(-2.7))
+        m3fp_cases.append(_case(tname, f"mips3.fpu.{_san(mnem)}.0", "mips.inst.mips3_fpu",
+                                enc(f"{mnem} $f2, $f0"), in0=f64_bits(-2.7), exp0=round_to_int(v, mode) & MASK64))
+    sb.add_group("mips3.fpu", CAP_MIPS_BASE | CAP_MIPS_FPU | CAP_MIPS_III, 0, 0, m3fp_cases)
+
+    # 12. MIPS IV extensions (movz/movn, pref, madd.d/msub.d, recip.d/rsqrt.d)
+    m4_cases = []
+    for mnem in ("movz", "movn"):
+        tname = f"thk_m4_{mnem}"
+        sb.add_thunk(tname, [
+            "\tlw\t$t0, 0 + LO_OFF($a0)", "\tlw\t$t1, 8 + LO_OFF($a0)", "\tnop",
+            "\taddiu\t$t2, $zero, 0x11",
+            f"\t{mnem}\t$t2, $t0, $t1",
+            "\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t2, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+        ])
+    m4_cases.append(_case("thk_m4_movz", "mips4.core.movz.0", "mips.inst.mips4", enc("movz $t2, $t0, $t1"), in0=0x55, in1=0, exp0=0x55))
+    m4_cases.append(_case("thk_m4_movz", "mips4.core.movz.1", "mips.inst.mips4", enc("movz $t2, $t0, $t1"), in0=0x55, in1=7, exp0=0x11))
+    m4_cases.append(_case("thk_m4_movn", "mips4.core.movn.0", "mips.inst.mips4", enc("movn $t2, $t0, $t1"), in0=0x55, in1=7, exp0=0x55))
+    m4_cases.append(_case("thk_m4_movn", "mips4.core.movn.1", "mips.inst.mips4", enc("movn $t2, $t0, $t1"), in0=0x55, in1=0, exp0=0x11))
+
+    sb.add_thunk("thk_m4_pref", [
+        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tnop",
+        "\tpref\t0, 0($t0)",
+        "\taddiu\t$t1, $zero, 1",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t1, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    m4_cases.append(_case("thk_m4_pref", "mips4.core.pref.0", "mips.inst.mips4", enc("pref 0, 0($t0)"), exp0=1))
+
+    for mnem, exp_f in [("madd.d", 17.0), ("msub.d", 7.0)]:
+        tname = f"thk_m4_{_san(mnem)}"
+        sb.add_thunk(tname, [
+            "\tldc1\t$f0, 0($a0)", "\tldc1\t$f2, 8($a0)", "\tldc1\t$f4, 16($a0)", "\tnop",
+            f"\t{mnem}\t$f6, $f4, $f0, $f2",
+            "\tsdc1\t$f6, 24($a0)", "\tjr\t$ra", "\tnop",
+        ])
+        m4_cases.append(_case(tname, f"mips4.core.{_san(mnem)}.0", "mips.inst.mips4",
+                              enc(f"{mnem} $f6, $f4, $f0, $f2"),
+                              in0=f64_bits(3.0), in1=f64_bits(4.0), in2=f64_bits(5.0), exp0=f64_bits(exp_f)))
+
+    for mnem, exp_f in [("recip.d", 0.25), ("rsqrt.d", 0.5)]:
+        tname = f"thk_m4_{_san(mnem)}"
+        sb.add_thunk(tname, [
+            "\tldc1\t$f0, 0($a0)", "\tnop", f"\t{mnem}\t$f2, $f0",
+            "\tsdc1\t$f2, 24($a0)", "\tjr\t$ra", "\tnop",
+        ])
+        m4_cases.append(_case(tname, f"mips4.core.{_san(mnem)}.0", "mips.inst.mips4",
+                              enc(f"{mnem} $f2, $f0"), in0=f64_bits(4.0), exp0=f64_bits(exp_f)))
+    sb.add_group("mips4.core", CAP_MIPS_BASE | CAP_MIPS_FPU | CAP_MIPS_IV, 0, 0, m4_cases)
+
+    # 13. Architectural behaviors: R3000 load-delay vs R4000 interlock, BD/EPC, CpU, SMC
+    sb.add_thunk("thk_load_delay", [
+        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tnop",
+        "\taddiu\t$t1, $zero, 0x1234",
+        "\tsw\t$t1, 0($t0)",
+        "\taddiu\t$t2, $zero, 0x5678",
+        "\tlw\t$t2, 0($t0)",            # 1-cycle load delay slot on R2000/R3000!
+        "\tmove\t$t3, $t2",             # R2000/R3000 reads 0x5678; R4000+ interlocks -> 0x1234
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$t3, 24 + LO_OFF($a0)", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_group("behav.r3000_load_delay", CAP_MIPS_BASE, CAP_MIPS_II, 0, [
+        _case("thk_load_delay", "behav.r3000_load_delay.0", "mips.behav.r3000_load_delay",
+              enc("lw $t2, 0($t0)"), exp0=0x5678),
+    ])
+    sb.add_group("behav.r4000_load_interlock", CAP_MIPS_BASE | CAP_MIPS_II, 0, 0, [
+        _case("thk_load_delay", "behav.r4000_load_interlock.0", "mips.behav.r3000_load_delay",
+              enc("lw $t2, 0($t0)"), exp0=0x1234),
+    ])
+
+    sb.add_thunk("thk_bd_epc", [
+        "\tmove\t$t8, $ra",
+        "\tbal\t1f",
+        "\tnop",
+        "1:\taddiu\t$t0, $ra, 12",      # exact PC of the beq below
+        "\tsw\t$t0, 24 + LO_OFF($a0)",
+        "\tmove\t$ra, $t8",
+        "\tbeq\t$zero, $zero, 2f",      # EPC must point here!
+        "\tbreak",                      # faults in delay slot -> Cause.BD=1, ExcCode=9
+        "2:\tjr\t$ra", "\tnop",
+    ])
+    sb.add_group("behav.delay_slot_bd", CAP_MIPS_BASE | CAP_MIPS_TRAPS, 0, 0, [
+        _case("thk_bd_epc", "behav.delay_slot_bd.0", "mips.behav.delay_slot_bd_epc",
+              enc("break"), exp0=0x309, exp_trap=OG_TRAP_OTHER),
+    ])
+
+    sb.add_thunk("thk_cop1_unusable", [
+        "\tmfc0\t$t0, $12", "\tnop",
+        "\tld32\t$t1, 0xdfffffff",      # clear Status.CU1 (bit 29)
+        "\tand\t$t0, $t0, $t1",
+        "\tmtc0\t$t0, $12", "\tnop", "\tnop",
+        "\tmfc1\t$t2, $f0", "\tnop",    # MUST trap ExcCode 11 (CpU) with Cause.CE=1
+        "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_group("behav.cop1_unusable", CAP_MIPS_BASE | CAP_MIPS_FPU | CAP_MIPS_TRAPS, 0, 0, [
+        _case("thk_cop1_unusable", "behav.cop1_unusable.0", "mips.behav.cop1_unusable",
+              enc("mfc1 $t2, $f0"), exp0=0x100b, exp_trap=OG_TRAP_OTHER),
+    ])
+
+    sb.add_thunk("thk_mips_smc", [
+        "\taddiu\t$sp, $sp, -16", "\tsw\t$ra, 0($sp)",
+        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tnop",
+        "\tld32\t$t1, 0x24020055",      # addiu $v0, $zero, 0x0055
+        "\tsw\t$t1, 0($t0)",
+        "\tld32\t$t1, 0x03e00008",      # jr $ra
+        "\tsw\t$t1, 4($t0)",
+        "\tsw\t$zero, 8($t0)",          # nop
+        "\tjalr\t$ra, $t0", "\tnop",    # warm I-cache / TB with 0x55
+        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tnop",
+        "\tld32\t$t1, 0x24021122",      # patch to addiu $v0, $zero, 0x1122
+        "\tsw\t$t1, 0($t0)",
+        "\tjalr\t$ra, $t0", "\tnop",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$v0, 24 + LO_OFF($a0)",
+        "\tlw\t$ra, 0($sp)", "\tnop", "\taddiu\t$sp, $sp, 16", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_thunk("thk_mips_cache_smc", [
+        "\taddiu\t$sp, $sp, -16", "\tsw\t$ra, 0($sp)",
+        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tnop",
+        "\tld32\t$t1, 0x24020055",
+        "\tsw\t$t1, 0($t0)",
+        "\tld32\t$t1, 0x03e00008",
+        "\tsw\t$t1, 4($t0)",
+        "\tsw\t$zero, 8($t0)",
+        "\tcache\t0x19, 0($t0)",        # Hit_Writeback_D
+        "\tcache\t0x10, 0($t0)",        # Hit_Invalidate_I
+        "\tsync",
+        "\tjalr\t$ra, $t0", "\tnop",
+        "\tlw\t$t0, 40 + LO_OFF($a0)", "\tnop",
+        "\tld32\t$t1, 0x24021122",
+        "\tsw\t$t1, 0($t0)",
+        "\tcache\t0x19, 0($t0)",
+        "\tcache\t0x10, 0($t0)",
+        "\tsync",
+        "\tjalr\t$ra, $t0", "\tnop",
+        "\tsw\t$zero, 24 + HI_OFF($a0)", "\tsw\t$v0, 24 + LO_OFF($a0)",
+        "\tlw\t$ra, 0($sp)", "\tnop", "\taddiu\t$sp, $sp, 16", "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_group("behav.cache_smc", CAP_MIPS_BASE, 0, 0, [
+        _case("thk_mips_smc", "behav.cache_smc.basic", "mips.behav.cache_smc",
+              0x24021122, exp0=0x1122),
+    ])
+    sb.add_group("behav.cache_op_smc", CAP_MIPS_BASE | CAP_MIPS_III | CAP_MIPS_TRAPS, 0, 0, [
+        _case("thk_mips_cache_smc", "behav.cache_smc.cache_op", "mips.behav.cache_smc",
+              enc("cache 0x10, 0($t0)"), exp0=0x1122),
     ])
 
     cov = load_coverage("mips")

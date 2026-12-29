@@ -360,6 +360,18 @@ og_enter_286_pm:
 	mov	byte ptr es:[0x60+4], 0x03
 	mov	byte ptr es:[0x60+5], 0x92
 
+	/* 0x70: 2nd Available 286 TSS (phys 0x031300, limit 0x002B, type=1) */
+	mov	word ptr es:[0x70+0], 0x002b
+	mov	word ptr es:[0x70+2], 0x1300
+	mov	byte ptr es:[0x70+4], 0x03
+	mov	byte ptr es:[0x70+5], 0x81
+
+	/* 0x78: 286 Task Gate -> TSS2 0x0070 (P=1 DPL=0 type=5) */
+	mov	word ptr es:[0x78+0], 0x0000
+	mov	word ptr es:[0x78+2], 0x0070
+	mov	byte ptr es:[0x78+4], 0x00
+	mov	byte ptr es:[0x78+5], 0x85
+
 	/* 3. Populate LDT entry 0x04 (offset 0x00 in LDT at 0x3000:0x1000):
 	 *    LDT[0] (selector 0x0004): 512-byte RW data at phys 0x032200, limit 0x01FF */
 	mov	word ptr es:[0x1000+0], 0x01ff
@@ -386,7 +398,7 @@ og_enter_286_pm:
 	loop	.Lpm_idt_lp
 
 	/* 6. Load GDTR & IDTR from DS descriptor buffers */
-	mov	word ptr [_og_gdtr+0], 0x0067		/* limit = 13 entries * 8 - 1 */
+	mov	word ptr [_og_gdtr+0], 0x007f		/* limit = 16 entries * 8 - 1 */
 	mov	word ptr [_og_gdtr+2], 0x0000		/* base low = 0x0000 */
 	mov	byte ptr [_og_gdtr+4], 0x03		/* base high = 0x03 -> 0x030000 */
 	mov	byte ptr [_og_gdtr+5], 0x00

@@ -221,10 +221,38 @@ mips_exc_handler:
 	nop
 	srl	$t0, $t1, 2
 	andi	$t0, $t0, 0x1f			/* ExcCode = Cause<6:2> */
+	move	$t5, $t0			/* $t5 = encoded vector */
 
-	/* vector = ExcCode (+16) */
+	/* If Cause.BD (bit 31) is set, record bit 8 (0x100) and check EPC == ctx->out0 (bit 9, 0x200) */
+	bgez	$t1, .Lno_bd
+	nop
+	ori	$t5, $t5, 0x100
+	lw	$t6, 24 + LO_OFF($a0)
+	nop
+	bne	$t2, $t6, .Lno_bd
+	nop
+	ori	$t5, $t5, 0x200
+.Lno_bd:
+	/* If ExcCode == 11 (CpU), record Cause.CE (bits 29:28) in bits 13:12 and re-enable Status.CU1 */
+	addiu	$t6, $zero, 11
+	bne	$t0, $t6, .Lno_cpu
+	nop
+	srl	$t6, $t1, 28
+	andi	$t6, $t6, 3
+	sll	$t6, $t6, 12
+	or	$t5, $t5, $t6
+	mfc0	$t6, $12
+	nop
+	lui	$t7, 0x2000
+	or	$t6, $t6, $t7
+	mtc0	$t6, $12
+	nop
+	nop
+.Lno_cpu:
+
+	/* vector = encoded ExcCode (+16) */
 	sw	$zero, 16 + HI_OFF($t4)
-	sw	$t0, 16 + LO_OFF($t4)
+	sw	$t5, 16 + LO_OFF($t4)
 	/* pc = EPC (+24), addr = BadVAddr (+32), status = Cause (+40) */
 	sw	$zero, 24 + HI_OFF($t4)
 	sw	$t2, 24 + LO_OFF($t4)

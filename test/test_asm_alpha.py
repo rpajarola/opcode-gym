@@ -150,6 +150,35 @@ TEST_INSNS = [
     "fetch_m ($1)",
     "divt/sui $f1, $f2, $f3",
     "cmpgle $f1, $f2, $f3",
+    "ldbu $1, 1($2)",
+    "ldwu $1, 2($2)",
+    "stb $1, 1($2)",
+    "stw $1, 2($2)",
+    "sextb $1, $2",
+    "sextw $1, $2",
+    "ctpop $1, $2",
+    "ctlz $1, $2",
+    "cttz $1, $2",
+    "itofs $1, $f2",
+    "itoft $1, $f2",
+    "ftois $f1, $2",
+    "ftoit $f1, $2",
+    "sqrts $f1, $f2",
+    "sqrtt $f1, $f2",
+    "sqrtt/su $f1, $f2",
+    "minub8 $1, $2, $3",
+    "maxub8 $1, $2, $3",
+    "minsb8 $1, $2, $3",
+    "maxsb8 $1, $2, $3",
+    "minuw4 $1, $2, $3",
+    "maxuw4 $1, $2, $3",
+    "minsw4 $1, $2, $3",
+    "maxsw4 $1, $2, $3",
+    "perr $1, $2, $3",
+    "pklb $1, $2",
+    "pkwb $1, $2",
+    "unpkbl $1, $2",
+    "unpkbw $1, $2",
 ]
 
 
@@ -170,8 +199,8 @@ def main() -> int:
         ofile = os.path.join(td, "t.o")
         bfile = os.path.join(td, "t.bin")
         with open(sfile, "w") as f:
-            f.write("\t.set noreorder\n\t.set noat\n\t.arch ev56\n" + src)
-        subprocess.run([gas, "-mev56", "-o", ofile, sfile], check=True)
+            f.write("\t.set noreorder\n\t.set noat\n\t.arch ev67\n" + src)
+        subprocess.run([gas, "-mev67", "-o", ofile, sfile], check=True)
         objcopy = shutil.which("alpha-linux-gnu-objcopy")
         if objcopy:
             subprocess.run([objcopy, "-O", "binary", "-j", ".text", ofile, bfile], check=True)

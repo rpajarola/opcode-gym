@@ -202,9 +202,10 @@ items:
     variants: [88110]
     mode: user
     spec: "mc88110 Table 3-5 (x0-x31 extended precision FP, fcvt, fcmpu, fsqrt, mov r<->x)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: partial, trap: untested }
+    tests: [fp.88110]
     verified_hw: []
+    notes: "Tests MC88110 fcvt.sd / fcvt.ds; 80-bit x0-x31 registers and fsqrt require hardware or full 88110 XRF emulation."
 
   m88k.inst.88110_graphics:
     kind: instruction
@@ -239,8 +240,8 @@ items:
     variants: [88100]
     mode: priv
     spec: "mc88100 Table 3-4 Note (rD=r0 on FP arithmetic raises vector 114)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [behav.88100.fp_r0_trap]
     verified_hw: []
 
   m88k.behav.div_neg_88100:
@@ -248,8 +249,8 @@ items:
     variants: [88100]
     mode: priv
     spec: "mc88100 §6.8.3 (negative operand on div raises vector 8 on MC88100; tracked in gxemul X.19)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [behav.88100.div_neg_trap]
     verified_hw: []
 
   m88k.behav.delay_slot_trap:
@@ -257,8 +258,8 @@ items:
     variants: [88100, 88110]
     mode: priv
     spec: "mc88100 §6.4.2 (SXIP/SNIP/SFIP in .n delay slot)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [behav.delay_slot_trap]
     verified_hw: []
 
   m88k.behav.sfrz_error_exception:
@@ -266,8 +267,8 @@ items:
     variants: [88100, 88110]
     mode: priv
     spec: "mc88100 §6.3 (vector 10 when PSR.SFRZ=1)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [behav.sfrz_error]
     verified_hw: []
 
   m88k.behav.priv_sfd1_traps:
@@ -303,8 +304,8 @@ items:
     variants: [88100, 88110]
     mode: priv
     spec: "mc88100 / emulator dyntrans cache invalidation"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [behav.smc]
     verified_hw: []
 
   m88k.behav.88100_mask_errata:

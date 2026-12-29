@@ -165,14 +165,14 @@ items:
     tests: [cpu.286_pm.faults, cpu.286_pm.ring3_gate]
     verified_hw: []
 
-  # --- Untested Hardware-Specific I/O / 286 Task Switch ---
+  # --- 80286 Hardware Task Switch & Untested Hardware-Specific I/O ---
   x86_16.inst.286_task_switch:
     kind: instruction
     variants: [i80286]
     mode: priv
     spec: "i80286 Ch.8 (Hardware JMP/CALL to TSS selector / Task Gate & IRET with NT=1)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.286_pm.task_switch]
     verified_hw: []
 
   x86_16.inst.io_ports:

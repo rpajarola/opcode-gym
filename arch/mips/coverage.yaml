@@ -203,8 +203,8 @@ items:
     variants: [r4000, r4400, r4600]
     mode: user
     spec: "isa32 Table B-7, B-11, B-12 (dmfc1/dmtc1, cvt.l, cvt.s/d.l, round/trunc/ceil/floor.l)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: untested }
+    tests: [mips3.fpu]
     verified_hw: []
 
   # --- MIPS IV Extensions (R8000 / R10000) ---
@@ -213,8 +213,8 @@ items:
     variants: [r10000]
     mode: user
     spec: "isa32 Table A-20..A-22, B-6, B-9..B-10, B-14..B-15 (movn/movz, pref, madd/msub, recip/rsqrt, cc0..7)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: partial, trap: n/a }
+    tests: [mips4.core]
     verified_hw: []
 
   # --- Architectural Behaviors ---
@@ -250,8 +250,8 @@ items:
     variants: [r2000, r3000, r4000, r4400, r4600]
     mode: priv
     spec: "r3000 §4 (Cause.BD bit 31 = 1 & EPC pointing to branch when delay slot faults)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [behav.delay_slot_bd]
     verified_hw: []
 
   mips.behav.r3000_load_delay:
@@ -259,8 +259,8 @@ items:
     variants: [r2000, r3000]
     mode: user
     spec: "r3000 §1.3, isa32 §A.2.1.1 (load delay slot exposes old value on R2000/R3000, interlocked on R4000+)"
-    coverage: { normal: untested, edge: untested, trap: n/a }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [behav.r3000_load_delay, behav.r4000_load_interlock]
     verified_hw: []
     notes: "Classic R2000/R3000 vs R4000 silicon difference — verify on DECstation 3100 and SGI Indigo."
 
@@ -269,8 +269,8 @@ items:
     variants: [r2000, r3000, r4000, r4400, r4600]
     mode: priv
     spec: "r3000 §4 (Status.CU1=0 -> CpU ExcCode 11 with Cause.CE=1)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [behav.cop1_unusable]
     verified_hw: []
 
   mips.behav.tlb_3k_vs_4k:
@@ -287,8 +287,8 @@ items:
     variants: [r2000, r3000, r4000, r4400, r4600]
     mode: priv
     spec: "r3000 §5, r4600 CACHE op / self-modifying code"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [behav.cache_smc]
     verified_hw: []
 
   mips.behav.gen_guard:

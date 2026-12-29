@@ -233,6 +233,16 @@ mvme_trap_common:
 	clr	r6, r6, 2<0>
 	st	r0, r4, 24
 	st	r6, r4, 28
+	cmp	r7, r2, 128
+	bb0	eq, r7, .Lmv_no_dslot
+	ldcr	r7, snip
+	clr	r7, r7, 2<0>
+	subu	r7, r7, r6
+	cmp	r7, r7, 12
+	bb0	eq, r7, .Lmv_no_dslot
+	or	r2, r2, 0x1000
+	st	r2, r4, 20
+.Lmv_no_dslot:
 	ldcr	r6, dma0
 	st	r0, r4, 32
 	st	r6, r4, 36
@@ -266,6 +276,7 @@ mv_priv:	or r2, r0, 6;   br.n mvme_trap_common; or r3, r0, OG_TRAP_PRIV
 mv_bounds:	or r2, r0, 7;   br.n mvme_trap_common; or r3, r0, OG_TRAP_ARITH
 mv_divzero:	or r2, r0, 8;   br.n mvme_trap_common; or r3, r0, OG_TRAP_ARITH
 mv_intovf:	or r2, r0, 9;   br.n mvme_trap_common; or r3, r0, OG_TRAP_ARITH
+mv_error:	or r2, r0, 10;  br.n mvme_trap_common; or r3, r0, OG_TRAP_OTHER
 mv_sfu1p:	or r2, r0, 114; br.n mvme_trap_common; or r3, r0, OG_TRAP_ARITH
 mv_sfu1i:	or r2, r0, 115; br.n mvme_trap_common; or r3, r0, OG_TRAP_ARITH
 mv_t128:	or r2, r0, 128; br.n mvme_trap_common; or r3, r0, OG_TRAP_OTHER
@@ -284,7 +295,7 @@ mvme_vbr:
 	br mv_bounds;       nop
 	br mv_divzero;      nop
 	br mv_intovf;       nop
-	br mvme_trap_fatal; nop
+	br mv_error;        nop
 	.space 824
 	br mv_sfu1p;        nop
 	br mv_sfu1i;        nop

@@ -1506,6 +1506,96 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
               _encode_one("muls r5, r3, r4"), in0=3, in1=4, exp0=5, exp_trap=OG_TRAP_ILLEGAL),
     ])
 
+    # 11. MC88110 FP extensions (fcvt.sd / fcvt.ds)
+    sb.add_thunk("thk_88110_fcvt_sd", [
+        "\tld\tr4, r2, 0", "\tld\tr5, r2, 4",
+        "\tfcvt.sd\tr6, r4",
+        "\tst\tr0, r2, 24", "\tst\tr6, r2, 28", "\tjmp\tr1",
+    ])
+    sb.add_thunk("thk_88110_fcvt_ds", [
+        "\tld\tr4, r2, 4",
+        "\tfcvt.ds\tr6, r4",
+        "\tst\tr6, r2, 24", "\tst\tr7, r2, 28", "\tjmp\tr1",
+    ])
+    sb.add_group("fp.88110", CAP_M88K_BASE | CAP_M88K_FPU | CAP_M88K_88110, 0, 0, [
+        _case("thk_88110_fcvt_sd", "fp.88110.fcvt_sd.0", "m88k.inst.88110_xrf_fp",
+              _encode_one("fcvt.sd r6, r4"), in0=f64_bits(1.5), exp0=f32_bits(1.5)),
+        _case("thk_88110_fcvt_ds", "fp.88110.fcvt_ds.0", "m88k.inst.88110_xrf_fp",
+              _encode_one("fcvt.ds r6, r4"), in0=f32_bits(-3.25), exp0=f64_bits(-3.25)),
+    ])
+
+    # 12. Architectural behaviors: delay-slot trap (SXIP/SNIP), SFRZ error (vec 10), SMC,
+    #     and MC88100-only FP rD=r0 (vec 114) & negative div (vec 8)
+    sb.add_thunk("thk_m88k_delay_trap", [
+        "\tbr.n\t1f",
+        "\ttb0\t0, r0, 128",           # traps in .n delay slot -> SNIP = 1f = SXIP + 12
+        "\tnop",
+        "\tnop",
+        "1:\tjmp\tr1",
+    ])
+    sb.add_thunk("thk_m88k_sfrz_nontrap", [
+        "\tldcr\tr3, psr",
+        "\tset\tr3, r3, 1<0>",         # PSR.SFRZ = 1
+        "\tstcr\tr3, psr",
+        "\ttb1\t0, r0, 0",             # serialize
+        "\tdivu\tr5, r3, r0",          # non-trap exception while SFRZ=1 -> vector 10 on 88100 & 88110!
+        "\tjmp\tr1",
+    ])
+    sb.add_thunk("thk_m88k_sfrz_trap", [
+        "\tldcr\tr3, psr",
+        "\tset\tr3, r3, 1<0>",         # PSR.SFRZ = 1
+        "\tstcr\tr3, psr",
+        "\ttb1\t0, r0, 0",             # serialize
+        "\ttb0\t0, r0, 128",           # trap while SFRZ=1 -> vec 128 on 88100, vec 10 on 88110!
+        "\tjmp\tr1",
+    ])
+    sb.add_thunk("thk_m88k_smc", [
+        "\tmov\tr10, r1",
+        "\tld\tr3, r2, 44",            # scratch ptr
+        "\tld32\tr4, 0x58a00055",      # or r5, r0, 0x0055
+        "\tst\tr4, r3, 0",
+        "\tld32\tr4, 0xf400c001",      # jmp r1
+        "\tst\tr4, r3, 4",
+        "\ttb1\t0, r0, 0",
+        "\tjsr\tr3",                   # warm I-cache / dyntrans with 0x55
+        "\tld\tr3, r2, 44",
+        "\tld32\tr4, 0x58a01122",      # patch to or r5, r0, 0x1122
+        "\tst\tr4, r3, 0",
+        "\ttb1\t0, r0, 0",
+        "\tjsr\tr3",                   # must return 0x1122
+        "\tst\tr0, r2, 24",
+        "\tst\tr5, r2, 28",
+        "\tjmp\tr10",
+    ])
+    sb.add_thunk("thk_m88k_fp_r0", [
+        "\tld\tr3, r2, 4", "\tld\tr4, r2, 12",
+        "\tfadd.sss\tr0, r3, r4",      # MC88100 Table 3-4 Note: rD=r0 raises SFU1 vec 114
+        "\tjmp\tr1",
+    ])
+    sb.add_group("behav.smc", CAP_M88K_BASE, 0, 0, [
+        _case("thk_m88k_smc", "behav.smc.0", "m88k.behav.smc_invalidation",
+              0x58a01122, exp0=0x1122),
+    ])
+    sb.add_group("behav.traps", CAP_M88K_BASE | CAP_M88K_TRAPS, 0, 0, [
+        _case("thk_m88k_delay_trap", "behav.delay_slot_trap.0", "m88k.behav.delay_slot_trap",
+              _encode_one("tb0 0, r0, 128"), exp0=0x1080, exp_trap=OG_TRAP_OTHER),
+        _case("thk_m88k_sfrz_nontrap", "behav.sfrz_error.nontrap", "m88k.behav.sfrz_error_exception",
+              _encode_one("divu r5, r3, r0"), exp0=10, exp_trap=OG_TRAP_OTHER),
+    ])
+    sb.add_group("behav.88100_traps", CAP_M88K_BASE | CAP_M88K_FPU | CAP_M88K_TRAPS, CAP_M88K_88110, 0, [
+        _case("thk_m88k_fp_r0", "behav.88100.fp_r0_trap", "m88k.behav.fp_r0_dest_trap",
+              _encode_one("fadd.sss r0, r3, r4"), in0=f32_bits(1.0), in1=f32_bits(2.0),
+              exp0=114, exp_trap=OG_TRAP_ARITH),
+        _case(t_div, "behav.88100.div_neg_trap", "m88k.behav.div_neg_88100",
+              op_div, in0=(-10) & MASK32, in1=3, exp0=8, exp_trap=OG_TRAP_ARITH),
+        _case("thk_m88k_sfrz_trap", "behav.sfrz_error.trap_88100", "m88k.behav.sfrz_error_exception",
+              _encode_one("tb0 0, r0, 128"), exp0=128, exp_trap=OG_TRAP_OTHER),
+    ])
+    sb.add_group("behav.88110_traps", CAP_M88K_BASE | CAP_M88K_88110 | CAP_M88K_TRAPS, 0, 0, [
+        _case("thk_m88k_sfrz_trap", "behav.sfrz_error.trap_88110", "m88k.behav.sfrz_error_exception",
+              _encode_one("tb0 0, r0, 128"), exp0=10, exp_trap=OG_TRAP_OTHER),
+    ])
+
     cov = load_coverage("m88k")
     cov_counts = compute_counts(cov)
     asm = sb.emit_asm(cov_counts)

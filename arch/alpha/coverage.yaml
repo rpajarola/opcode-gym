@@ -317,8 +317,8 @@ items:
     variants: [ev56, ev6]
     mode: user
     spec: "arm §4.2, §4.6"
-    coverage: { normal: untested, edge: untested, trap: n/a }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.bwx.ldst_sext]
     verified_hw: []
     notes: "ldbu/ldwu/stb/stw/sextb/sextw (BWX extension, EV56+)."
 
@@ -327,8 +327,8 @@ items:
     variants: [ev6]
     mode: user
     spec: "arm §4.13"
-    coverage: { normal: untested, edge: untested, trap: n/a }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.cix.pop_lz_tz, cpu.fix.sqrtt_itoft_ftoit, cpu.mvi.minmax_perr_pk]
     verified_hw: []
     notes: "ctpop/ctlz/cttz, MVI multimedia, sqrts/sqrtt/ftois/itofs."
 
@@ -524,8 +524,8 @@ items:
     variants: [ev4, ev5, ev6]
     mode: priv
     spec: "srm6 §4.7.6, Appendix B (INV/DZE/OVF/UNF/INE /SU /SUI trap & software completion)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [behav.fp_sui.inexact]
     verified_hw: []
 
   alpha.behav.rc_rs_rei_clear:
@@ -533,8 +533,8 @@ items:
     variants: [ev4, ev5]
     mode: priv
     spec: "srm6 §4.12.1 (intr_flag cleared by CALL_PAL REI, preserved across branches/loads)"
-    coverage: { normal: untested, edge: untested, trap: n/a }
-    tests: []
+    coverage: { normal: tested, edge: partial, trap: n/a }
+    tests: [behav.rc_rs.set_clear]
     verified_hw: []
 
   alpha.behav.osf1_palcode:
@@ -569,8 +569,8 @@ items:
     variants: [ev4, ev5, ev6]
     mode: priv
     spec: "srm6 §5.6.4.2, §6.7.3 (CALL_PAL IMB self-modifying code)"
-    coverage: { normal: untested, edge: untested, trap: untested }
-    tests: []
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [behav.smc_imb]
     verified_hw: []
     notes: "Critical for verifying emulator dyntrans cache invalidation."
 

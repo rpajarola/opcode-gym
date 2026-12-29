@@ -99,7 +99,8 @@ def run_alpha(gxemul: str, qemu: str, check_qemu: bool) -> int:
             ("gxemul testalpha (21064 EV4)", ["-E", "testalpha", "-C", "21064"], "opcode-gym-alpha-gxemul.elf"),
             ("gxemul testalpha (21164 EV5)", ["-E", "testalpha", "-C", "21164"], "opcode-gym-alpha-gxemul.elf"),
             ("gxemul testalphapal (21064 EV4 + traps)", ["-E", "testalphapal", "-C", "21064"], "opcode-gym-alpha-gxemul-pal.elf"),
-            ("gxemul eb164 (SRM PROM runtime)", ["-E", "alpha", "-e", "eb164"], "opcode-gym-alpha-srm.elf"),
+            # Note: eb164 default 21164a advertises BWX in AMASK=0x1fe but aborts on opcode 0x1c (sextb); use -C 21164.
+            ("gxemul eb164 (21164 EV5 SRM PROM runtime)", ["-E", "alpha", "-e", "eb164", "-C", "21164"], "opcode-gym-alpha-srm.elf"),
         ]:
             ok, _ = run_cmd(label, [gxemul, "-q"] + extra_args + [os.path.join(bdir, elf)])
             if not ok:
@@ -108,12 +109,16 @@ def run_alpha(gxemul: str, qemu: str, check_qemu: bool) -> int:
         print(f"(gxemul not found at {gxemul}, skipping)")
 
     if qemu and shutil.which(qemu):
-        ok_q, _ = run_cmd(
-            "qemu-alpha (-cpu ev4-alpha-cpu) [cross-check]",
-            [qemu, "-cpu", "ev4-alpha-cpu", os.path.join(bdir, "opcode-gym-alpha-linux.elf")],
-        )
-        if check_qemu and not ok_q:
-            failures += 1
+        for label, cpu_arg in [
+            ("qemu-alpha (-cpu ev4-alpha-cpu) [cross-check]", "ev4-alpha-cpu"),
+            ("qemu-alpha (-cpu ev67-alpha-cpu, BWX+FIX+CIX+MVI) [cross-check]", "ev67-alpha-cpu"),
+        ]:
+            ok_q, _ = run_cmd(
+                label,
+                [qemu, "-cpu", cpu_arg, os.path.join(bdir, "opcode-gym-alpha-linux.elf")],
+            )
+            if check_qemu and not ok_q:
+                failures += 1
     return failures
 
 
@@ -146,21 +151,30 @@ def run_mips(gxemul: str, lemu_dir: str, big_endian: bool, check_known: bool) ->
     bdir = os.path.join(REPO_ROOT, "build", arch_tag)
     failures = 0
 
+    # Known genuine gxemul R2000/R3000 inaccuracy: load-delay slot is interlocked instead of exposing old value
+    gx_r3k_known = {"behav.r3000_load_delay.0"}
+
     if not big_endian and os.path.exists(gxemul):
-        ok, _ = run_cmd(
+        ok, out = run_cmd(
             "gxemul DECstation 3100 (R2000 LE ECOFF via KN01 PROM)",
             [gxemul, "-q", "-E", "dec", "-e", "3100", os.path.join(bdir, "opcode-gym-mipsel-dec-prom.ecoff")],
         )
-        if not ok:
+        if check_known:
+            if not ok:
+                failures += 1
+        elif _unexpected_fails(out, gx_r3k_known):
             failures += 1
 
     if big_endian and os.path.exists(gxemul):
-        for label, cpu in [
-            ("gxemul testmips (R3000 BE + traps)", "R3000"),
-            ("gxemul testmips (R4400 BE + MIPS II/III + traps)", "R4400"),
+        for label, cpu, known in [
+            ("gxemul testmips (R3000 BE + traps)", "R3000", gx_r3k_known),
+            ("gxemul testmips (R4400 BE + MIPS II/III + traps)", "R4400", set()),
         ]:
-            ok, _ = run_cmd(label, [gxemul, "-q", "-E", "testmips", "-C", cpu, os.path.join(bdir, "opcode-gym-mips-gxemul.elf")])
-            if not ok:
+            ok, out = run_cmd(label, [gxemul, "-q", "-E", "testmips", "-C", cpu, os.path.join(bdir, "opcode-gym-mips-gxemul.elf")])
+            if check_known:
+                if not ok:
+                    failures += 1
+            elif _unexpected_fails(out, known):
                 failures += 1
 
     lbin = os.path.join(lemu_dir, "qemu-system-mips64" if big_endian else "qemu-system-mips64el")
@@ -277,10 +291,10 @@ def run_ppc(gxemul: str, lemu_dir: str, check_qemu: bool, check_known: bool) -> 
         rom_path = _ensure_prep_jump_rom(bdir)
         prep_elf = os.path.join(bdir, "opcode-gym-ppc-prep.elf")
         for label, cpu, known_lemu in [
-            ("lemu 40p (PPC601 + POWER-bridge + traps) [3 known lemu/QEMU 601 bugs]", "601",
-             {"int.ppc601.clcs.0", "int.ppc601.rtc_dec.0", "trap.trace.se.601"}),
-            ("lemu 40p (PPC750 + traps) [1 known lemu/QEMU fres(+0) bug]", "750",
-             {"fp.opt_gfx.fres.zero"}),
+            ("lemu 40p (PPC601 + POWER-bridge + traps) [known lemu/QEMU 601/stwcx bugs]", "601",
+             {"int.ppc601.clcs.0", "int.ppc601.rtc_dec.0", "trap.trace.se.601", "behav.unalign.stwcx"}),
+            ("lemu 40p (PPC750 + traps) [known lemu/QEMU fres/stwcx bugs]", "750",
+             {"fp.opt_gfx.fres.zero", "behav.unalign.stwcx"}),
         ]:
             ok, out = run_lemu_serial(
                 label,

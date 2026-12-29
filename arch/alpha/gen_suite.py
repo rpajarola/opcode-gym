@@ -1360,6 +1360,33 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
                            _encode_one("ldg $f1, 112($1)"), in0=0x1111222233334444, exp0=alpha_ldg_reg(0x1111222233334444)))
     vax_cases.append(_case("thk_vax_stg", "fp.vax.ldg_stg.stg.0", "alpha.inst.fp_vax_mem",
                            _encode_one("stg $f1, 120($1)"), in0=0x1111222233334444, exp0=alpha_stg_mem(alpha_ldg_reg(0x1111222233334444))))
+    # Place EV56/EV6 extensions & SMC before fp.vax so qemu-alpha (which aborts on VAX FP) runs them!
+    sb.add_group("cpu.bwx", CAP_ALPHA_BASE | CAP_ALPHA_BWX, 0, 0, [
+        _case("thk_a_bwx", "cpu.bwx.ldst_sext.0", "alpha.inst.bwx",
+              _encode_one("sextb $3, $4"), exp0=0x00857f84),
+    ])
+    sb.add_group("cpu.cix", CAP_ALPHA_BASE | CAP_ALPHA_CIX, 0, 0, [
+        _case("thk_a_cix", "cpu.cix.pop_lz_tz.0", "alpha.inst.cix_mvi_fix",
+              _encode_one("ctpop $1, $2"), in0=0x00000001000000f0,
+              exp0=(5 << 16) | (31 << 8) | 4),
+    ])
+    sb.add_group("cpu.fix", CAP_ALPHA_BASE | CAP_ALPHA_FPU | CAP_ALPHA_FIX, 0, 0, [
+        _case("thk_a_fix", "cpu.fix.sqrtt_itoft_ftoit.0", "alpha.inst.cix_mvi_fix",
+              _encode_one("sqrtt $f0, $f1"), in0=f64_bits(49.0), exp0=f64_bits(7.0)),
+        _case("thk_a_fix_s", "cpu.fix.sqrts_itofs_ftois.0", "alpha.inst.cix_mvi_fix",
+              _encode_one("sqrts $f0, $f1"), in0=0x41800000, exp0=0x40800000),
+    ])
+    mvi_a = 0x1020304050607080
+    mvi_b = 0x8070605040302010
+    mvi_exp = ((0x8070605050607080 ^ 0x0000005000000010) + 0x200) & MASK64
+    sb.add_group("cpu.mvi", CAP_ALPHA_BASE | CAP_ALPHA_MVI, 0, 0, [
+        _case("thk_a_mvi", "cpu.mvi.minmax_perr_pk.0", "alpha.inst.cix_mvi_fix",
+              _encode_one("perr $1, $2, $5"), in0=mvi_a, in1=mvi_b, exp0=mvi_exp),
+    ])
+    sb.add_group("behav.smc_imb", CAP_ALPHA_BASE, 0, 0, [
+        _case("thk_a_smc_imb", "behav.smc_imb.0", "alpha.behav.smc_imb_invalidation",
+              0x00000086, exp0=0x1122),
+    ])
     sb.add_group("fp.vax", CAP_ALPHA_BASE | CAP_ALPHA_FPU, 0, 0, vax_cases)
 
     # 9. Trap tests (require CAP_ALPHA_TRAPS — run on testalphapal, SRM, and POSIX!)
@@ -1470,6 +1497,129 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
     sb.add_group("guard.no_cix", CAP_ALPHA_BASE | CAP_ALPHA_TRAPS, CAP_ALPHA_CIX, 0, [
         _case("thk_a_g_ctpop", "guard.no_cix.ctpop", "alpha.behav.gen_guard",
               0x73e00600, exp0=0x13e0, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+
+    # =========================================================================
+    # 12. EV56/EV6 Extensions (BWX, CIX, FIX, MVI) & Architectural Behaviors
+    # =========================================================================
+    # 12a. BWX: LDBU, LDWU, STB, STW, SEXTB, SEXTW
+    sb.add_thunk("thk_a_bwx", [
+        "\tldq\t$1, 40($16)",           # scratch
+        "\tlda\t$2, 0x85($31)",
+        "\tstb\t$2, 1($1)",
+        "\tldbu\t$3, 1($1)",            # 0x0000000000000085
+        "\tsextb\t$3, $4",              # 0xffffffffffffff85
+        "\tlda\t$5, 0x7f00($31)",
+        "\tlda\t$5, 0x101($5)",         # 0x8001
+        "\tstw\t$5, 2($1)",
+        "\tldwu\t$6, 2($1)",            # 0x8001
+        "\tsextw\t$6, $7",              # 0xffffffffffff8001
+        "\txor\t$4, $7, $0",            # 0x0000000000008084
+        "\tsll\t$3, 16, $3",
+        "\tbis\t$0, $3, $0",            # 0x00858084
+        "\tstq\t$0, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+
+    # 12b. CIX: CTPOP, CTLZ, CTTZ
+    sb.add_thunk("thk_a_cix", [
+        "\tldq\t$1, 0($16)",
+        "\tctpop\t$1, $2",
+        "\tctlz\t$1, $3",
+        "\tcttz\t$1, $4",
+        "\tsll\t$2, 16, $2",
+        "\tsll\t$3, 8, $3",
+        "\tbis\t$2, $3, $0",
+        "\tbis\t$0, $4, $0",
+        "\tstq\t$0, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+
+    # 12c. FIX: ITOFT, SQRTT, FTOIT (and ITOFS, SQRTS, FTOIS)
+    sb.add_thunk("thk_a_fix", [
+        "\tldq\t$1, 0($16)",
+        "\titoft\t$1, $f0",
+        "\tsqrtt\t$f0, $f1",
+        "\ttrapb",
+        "\tftoit\t$f1, $2",
+        "\tstq\t$2, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    sb.add_thunk("thk_a_fix_s", [
+        "\tldq\t$1, 0($16)",
+        "\titofs\t$1, $f0",
+        "\tsqrts\t$f0, $f1",
+        "\ttrapb",
+        "\tftois\t$f1, $2",
+        "\tstq\t$2, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+
+    # 12d. MVI: MAXUB8, PERR, PKLB, UNPKBL
+    sb.add_thunk("thk_a_mvi", [
+        "\tldq\t$1, 0($16)",
+        "\tldq\t$2, 8($16)",
+        "\tmaxub8\t$1, $2, $3",
+        "\tpklb\t$2, $4",
+        "\tunpkbl\t$4, $4",
+        "\tperr\t$1, $2, $5",
+        "\txor\t$3, $4, $0",
+        "\taddq\t$0, $5, $0",
+        "\tstq\t$0, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+
+    # 12e. Self-modifying code + CALL_PAL IMB (0x86): patch live code in scratch
+    sb.add_thunk("thk_a_smc_imb", [
+        "\tlda\t$30, -16($30)",
+        "\tstq\t$26, 0($30)",
+        "\tldq\t$1, 40($16)",           # scratch buffer
+        "\tldah\t$2, 0x201f($31)",
+        "\tlda\t$2, 0x0055($2)",        # lda $0, 0x0055($31)
+        "\tstl\t$2, 0($1)",
+        "\tldah\t$3, 0x6bfb($31)",
+        "\tlda\t$3, -32767($3)",        # 0x6bfa8001: ret $31, ($26), 1
+        "\tstl\t$3, 4($1)",
+        "\tcall_pal\t0x86",             # IMB
+        "\tjsr\t$26, ($1), 0",          # warm I-cache / TB with 0x0055
+        "\tldq\t$1, 40($16)",
+        "\tldah\t$2, 0x201f($31)",
+        "\tlda\t$2, 0x1122($2)",        # overwrite with lda $0, 0x1122($31)
+        "\tstl\t$2, 0($1)",
+        "\tcall_pal\t0x86",             # IMB must invalidate I-stream!
+        "\tjsr\t$26, ($1), 0",          # must return 0x1122
+        "\tstq\t$0, 24($16)",
+        "\tldq\t$26, 0($30)",
+        "\tlda\t$30, 16($30)",
+        "\tret\t$31, ($26), 1",
+    ])
+
+    # 12f. FP /SUI inexact trap & RS/RC lock_flag behavior
+    sb.add_thunk("thk_a_addt_sui", [
+        "\tldt\t$f0, 0($16)",
+        "\tldt\t$f1, 8($16)",
+        "\taddt/sui\t$f0, $f1, $f2",
+        "\ttrapb",
+        "\tstt\t$f2, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    sb.add_thunk("thk_a_rc_rs", [
+        "\trs\t$1",                     # set intr_flag
+        "\trc\t$2",                     # read (1) and clear
+        "\trc\t$3",                     # read (0) and clear
+        "\tsll\t$2, 4, $2",
+        "\tbis\t$2, $3, $0",            # 0x10
+        "\tstq\t$0, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+
+    sb.add_group("behav.fp_sui_rc", CAP_ALPHA_BASE | CAP_ALPHA_FPU | CAP_ALPHA_TRAPS, 0, 0, [
+        _case("thk_a_addt_sui", "behav.fp_sui.inexact", "alpha.behav.fp_inexact_sui_trap",
+              _encode_one("addt/sui $f0, $f1, $f2"),
+              in0=f64_bits(1.0), in1=f64_bits(2.0 ** -60),
+              exp0=0x0060, exp_trap=OG_TRAP_ARITH),
+        _case("thk_a_rc_rs", "behav.rc_rs.set_clear", "alpha.behav.rc_rs_rei_clear",
+              _encode_one("rs $1"), exp0=0x10),
     ])
 
     cov = load_coverage("alpha")

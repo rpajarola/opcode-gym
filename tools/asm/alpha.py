@@ -151,10 +151,20 @@ OPR_OPS = {
     # 0x13 multiply
     "mull": (0x13, 0x00), "mulq": (0x13, 0x20), "umulh": (0x13, 0x30),
     "mull/v": (0x13, 0x40), "mulq/v": (0x13, 0x60),
-    # 0x1c BWX / CIX
+    # 0x1c BWX / CIX / MVI
     "sextb": (0x1c, 0x00), "sextw": (0x1c, 0x01),
-    "ctpop": (0x1c, 0x30), "ctlz": (0x1c, 0x32), "cttz": (0x1c, 0x33),
+    "ctpop": (0x1c, 0x30), "perr": (0x1c, 0x31), "ctlz": (0x1c, 0x32), "cttz": (0x1c, 0x33),
+    "unpkbw": (0x1c, 0x34), "unpkbl": (0x1c, 0x35), "pkwb": (0x1c, 0x36), "pklb": (0x1c, 0x37),
+    "minsb8": (0x1c, 0x38), "minsw4": (0x1c, 0x39), "minub8": (0x1c, 0x3a), "minuw4": (0x1c, 0x3b),
+    "maxub8": (0x1c, 0x3c), "maxuw4": (0x1c, 0x3d), "maxsb8": (0x1c, 0x3e), "maxsw4": (0x1c, 0x3f),
 }
+
+# 0x14 FIX FP-sqrt base function codes (bits 5:0)
+FIX_SQRT_BASE = {
+    "sqrts": 0x0b, "sqrtt": 0x2b,
+}
+FIX_ITOF = {"itofs": 0x004, "itoft": 0x024}
+FIX_FTOI = {"ftois": 0x078, "ftoit": 0x070}
 
 # 0x17 FP misc
 FP_MISC_3 = {
@@ -871,7 +881,7 @@ class AlphaAssembler:
             # Unary forms: implver rc (ra=31, lit=1), amask rb/lit, rc (ra=31), sextb/sextw rb/lit, rc (ra=31), ctpop/ctlz/cttz rb, rc (ra=31)
             if mnem == "implver" and len(args) == 1:
                 return [enc_opr_lit(op, 31, 1, fn, parse_ireg(args[0]))]
-            if mnem in ("amask", "sextb", "sextw", "ctpop", "ctlz", "cttz") and len(args) == 2:
+            if mnem in ("amask", "sextb", "sextw", "ctpop", "ctlz", "cttz", "pklb", "pkwb", "unpkbl", "unpkbw") and len(args) == 2:
                 rb_tok = args[0].strip().lower()
                 rc = parse_ireg(args[1])
                 if rb_tok in INT_REGS:
@@ -895,8 +905,20 @@ class AlphaAssembler:
             fa = parse_freg(args[0])
             return [enc_fp(0x17, fa, fa, FP_MISC_1[mnem], fa)]
 
-        # IEEE FP (0x16) and VAX FP (0x15)
+        # FIX int<->fp moves & sqrt (0x14 / 0x1c)
+        if mnem in FIX_ITOF:
+            return [enc_fp(0x14, parse_ireg(args[0]), 31, FIX_ITOF[mnem], parse_freg(args[1]))]
+        if mnem in FIX_FTOI:
+            return [enc_fp(0x1c, parse_freg(args[0]), 31, FIX_FTOI[mnem], parse_ireg(args[1]))]
+
+        # IEEE FP (0x16), FIX sqrt (0x14), and VAX FP (0x15)
         base, qual = (mnem.split("/", 1) + [""])[:2]
+        if base in FIX_SQRT_BASE:
+            q = qual.lower()
+            rnd = 0x000 if "c" in q else (0x040 if "m" in q else (0x0c0 if "d" in q else 0x080))
+            has_s, has_u, has_i = "s" in q, ("u" in q or "v" in q), "i" in q
+            trp = 0x700 if (has_s and has_u and has_i) else (0x500 if (has_s and has_u) else (0x400 if has_s else (0x100 if has_u else 0x000)))
+            return [enc_fp(0x14, 31, parse_freg(args[0]), trp | rnd | FIX_SQRT_BASE[base], parse_freg(args[1]))]
         if base in IEEE_BASE_3:
             fn = ieee_func_code(base, qual)
             return [enc_fp(0x16, parse_freg(args[0]), parse_freg(args[1]), fn, parse_freg(args[2]))]

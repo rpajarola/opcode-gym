@@ -1989,6 +1989,60 @@ def build_x86_16_suite() -> tuple[str, dict]:
     pm_cases.append(_case("thk_286_r3_gate", "cpu.286_pm.ring3_gate.call_gate", "x86_16.inst.286_pm_prot",
                           _enc_op("call 0x0053:0x0000"), exp0=0x2860))
 
+    # 12g. 80286 Hardware Task Switch (CALL TSS 0x0070, NT=1, Back-Link, IRET return, CALL Task Gate 0x0078)
+    sb.add_thunk("thk_286_task_switch", _pro() + [
+        "\tmov\tax, 0x0060", "\tmov\tes, ax",    # GDT/TSS RW window (phys 0x30000)
+        "\tmov\tword ptr es:[0x1300+0x0e], offset .Lts2_entry",  # TSS2.IP
+        "\tmov\tword ptr es:[0x1300+0x10], 0x0002",              # TSS2.FLAGS
+        "\tmov\tword ptr es:[0x1300+0x12], 0x1234",              # TSS2.AX
+        "\tmov\tword ptr es:[0x1300+0x1a], 0xe800",              # TSS2.SP
+        "\tmov\tword ptr es:[0x1300+0x22], 0x0060",              # TSS2.ES (tables window)
+        "\tmov\tword ptr es:[0x1300+0x24], 0x0008",              # TSS2.CS
+        "\tmov\tword ptr es:[0x1300+0x26], 0x0010",              # TSS2.SS
+        "\tmov\tword ptr es:[0x1300+0x28], 0x0010",              # TSS2.DS
+        "\tmov\tword ptr es:[0x1300+0x2a], 0x0030",              # TSS2.LDT
+        "\tmov\tword ptr es:[0x1340], 0",                        # task2 mask
+        "\tmov\tword ptr es:[0x1342], 0",                        # task2 count
+        "\tmov\tbyte ptr es:[0x70+5], 0x81",                     # ensure TSS2 available
+        "\tmov\tax, ds", "\tmov\tes, ax",
+        "\tcall\t0x0070:0x0000",                                 # 1) direct TSS task switch!
+        "\txor\tdx, dx",
+        "\tstr\tbx",
+        "\tcmp\tbx, 0x0038", "\tjne\t1f", "\tor\tdx, 0x10",      # TR restored to 0x0038
+        "1:\tmov\tax, 0x0060", "\tmov\tes, ax",
+        "\tmov\tbl, es:[0x70+5]",
+        "\tcmp\tbl, 0x81", "\tjne\t2f", "\tor\tdx, 0x20",        # TSS2 busy bit cleared by IRET!
+        "2:\tmov\tax, ds", "\tmov\tes, ax",
+        "\tpush\tdx",
+        "\tcall\t0x0078:0x0000",                                 # 2) Task Gate switch!
+        "\tpop\tdx",
+        "\tstr\tbx",
+        "\tcmp\tbx, 0x0038", "\tjne\t3f", "\tor\tdx, 0x40",
+        "3:\tmov\tax, 0x0060", "\tmov\tes, ax",
+        "\tcmp\tword ptr es:[0x1342], 2", "\tjne\t4f", "\tor\tdx, 0x80",
+        "4:\tor\tdx, es:[0x1340]",                               # combine with task2's 0x000f -> 0x00ff!
+        "\tmov\tax, ds", "\tmov\tes, ax",
+        "\tmov\tax, dx", "\txor\tdx, dx",
+        "\tjmp\t.Lts2_done",
+        ".Lts2_entry:",
+        "\txor\tdx, dx",
+        "\tcmp\tax, 0x1234", "\tjne\t5f", "\tor\tdx, 1",         # TSS2.AX loaded
+        "5:\tstr\tbx",
+        "\tcmp\tbx, 0x0070", "\tjne\t6f", "\tor\tdx, 2",         # TR == 0x0070
+        "6:\tpushf", "\tpop\tcx",
+        "\ttest\tcx, 0x4000", "\tjz\t7f", "\tor\tdx, 4",         # FLAGS.NT == 1
+        "7:\tcmp\tword ptr es:[0x1300], 0x0038", "\tjne\t8f", "\tor\tdx, 8",  # Back-Link == 0x0038
+        "8:\tmov\tes:[0x1340], dx",
+        "\tinc\tword ptr es:[0x1342]",
+        "\tmov\tax, 0x1234",
+        "\tiret",                                                # nested task return (NT=1)!
+        "\tjmp\t.Lts2_entry",                                    # re-entry point for Task Gate call!
+        ".Lts2_done:",
+    ] + _ret_u32("ax", "dx") + _epi())
+
+    pm_cases.append(_case("thk_286_task_switch", "cpu.286_pm.task_switch.tss_gate_iret", "x86_16.inst.286_task_switch",
+                          _enc_op("call 0x0070:0x0000"), exp0=0x00ff))
+
     sb.add_group("cpu.286_pm", CAP_X86_8086 | CAP_X86_286 | CAP_X86_286_PM | CAP_X86_TRAPS,
                  0, 1, pm_cases)
 

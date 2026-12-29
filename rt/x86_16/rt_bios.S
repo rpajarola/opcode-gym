@@ -200,6 +200,10 @@ og_enter_286_pm:
 	mov	word ptr es:[0x60+0], 0x3fff; mov word ptr es:[0x60+2], 0x0000; mov byte ptr es:[0x60+4], 0x03; mov byte ptr es:[0x60+5], 0x92
 	/* 0x68: VGA text buffer (phys 0x0B8000, limit 0x0FFF) */
 	mov	word ptr es:[0x68+0], 0x0fff; mov word ptr es:[0x68+2], 0x8000; mov byte ptr es:[0x68+4], 0x0b; mov byte ptr es:[0x68+5], 0x92
+	/* 0x70: 2nd Available 286 TSS (phys 0x031300, limit 0x002B, type=1) */
+	mov	word ptr es:[0x70+0], 0x002b; mov word ptr es:[0x70+2], 0x1300; mov byte ptr es:[0x70+4], 0x03; mov byte ptr es:[0x70+5], 0x81
+	/* 0x78: 286 Task Gate -> TSS2 0x0070 (P=1 DPL=0 type=5) */
+	mov	word ptr es:[0x78+2], 0x0070; mov byte ptr es:[0x78+5], 0x85
 
 	/* LDT[0] & TSS */
 	mov	word ptr es:[0x1000+0], 0x01ff; mov word ptr es:[0x1000+2], 0x2200; mov byte ptr es:[0x1000+4], 0x03; mov byte ptr es:[0x1000+5], 0x92
@@ -217,7 +221,7 @@ og_enter_286_pm:
 	add	di, 8
 	loop	1b
 
-	mov	word ptr [_og_gdtr+0], 0x006f
+	mov	word ptr [_og_gdtr+0], 0x007f
 	mov	word ptr [_og_gdtr+2], 0x0000
 	mov	byte ptr [_og_gdtr+4], 0x03
 	lgdt	[_og_gdtr]

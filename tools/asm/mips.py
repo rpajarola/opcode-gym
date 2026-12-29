@@ -75,6 +75,7 @@ R3_OPS = {
     "and": 0x24, "or": 0x25, "xor": 0x26, "nor": 0x27,
     "slt": 0x2a, "sltu": 0x2b,
     "dadd": 0x2c, "daddu": 0x2d, "dsub": 0x2e, "dsubu": 0x2f,
+    "movz": 0x0a, "movn": 0x0b,
 }
 
 # SPECIAL (op=0): variable shift rd, rt, rs  (rs=shift count, rt=value!)
@@ -141,7 +142,11 @@ FP_2 = {
     "sqrt": 0x04, "abs": 0x05, "mov": 0x06, "neg": 0x07,
     "round.l": 0x08, "trunc.l": 0x09, "ceil.l": 0x0a, "floor.l": 0x0b,
     "round.w": 0x0c, "trunc.w": 0x0d, "ceil.w": 0x0e, "floor.w": 0x0f,
+    "recip": 0x15, "rsqrt": 0x16,
     "cvt.s": 0x20, "cvt.d": 0x21, "cvt.w": 0x24, "cvt.l": 0x25,
+}
+FP_4_COP1X = {
+    "madd.s": 0x20, "madd.d": 0x21, "msub.s": 0x28, "msub.d": 0x29,
 }
 FP_CMP = {
     "c.f": 0x30, "c.un": 0x31, "c.eq": 0x32, "c.ueq": 0x33,
@@ -618,6 +623,11 @@ class MipsAssembler:
             off_s, rs = _parse_mem_op(args[1])
             off, _ = _eval_expr(off_s, symbols, local_labels, cur_pos)
             return [enc_i(MEM_OPS[mnem], rs, rt, off)]
+        if mnem in ("cache", "pref"):
+            code, _ = _eval_expr(args[0], symbols, local_labels, cur_pos)
+            off_s, rs = _parse_mem_op(args[1])
+            off, _ = _eval_expr(off_s, symbols, local_labels, cur_pos)
+            return [enc_i(0x2f if mnem == "cache" else 0x33, rs, code & 31, off)]
         if mnem in FP_MEM_OPS:
             ft = parse_fpr(args[0])
             off_s, rs = _parse_mem_op(args[1])
@@ -680,6 +690,14 @@ class MipsAssembler:
             target, _ = _eval_expr(args[0], symbols, local_labels, cur_pos)
             disp = (target - (cur_pos + 4)) >> 2
             return [enc_i(0x11, 0x08, 0x03, disp)]
+
+        # CP1X 4-operand fused/unfused multiply-add (MIPS IV: madd.s/d, msub.s/d)
+        if mnem in FP_4_COP1X:
+            fd = parse_fpr(args[0])
+            fr = parse_fpr(args[1])
+            fs = parse_fpr(args[2])
+            ft = parse_fpr(args[3])
+            return [enc_r(0x13, fr, ft, fs, fd, FP_4_COP1X[mnem])]
 
         # CP1 arithmetic / convert / compare (e.g., add.d, cvt.d.w, c.lt.d)
         if "." in mnem:

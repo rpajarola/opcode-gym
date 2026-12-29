@@ -17,9 +17,10 @@ _start:
 	subf	r30, r11, r30
 	ldaddr	r1, ofw_stack_top
 
-	/* Enable FPU (MSR.FP = 0x2000); OpenFirmware may leave FP disabled */
+	/* Enable FPU (MSR.FP = 0x2000) and AltiVec (MSR.VEC = 0x02000000) */
 	mfmsr	r3
 	ori	r3, r3, 0x2000
+	oris	r3, r3, 0x0200
 	mtmsr	r3
 	isync
 
