@@ -12,6 +12,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import struct
@@ -793,9 +794,205 @@ def run_sparc64(check_strict: bool) -> int:
     return failures
 
 
+def _run_mame_m68k(
+    mame_bin: str,
+    label: str,
+    driver: str,
+    bin_path: str,
+    meta_path: str,
+    load_addr: int,
+    board_hint: int,
+    timeout: int = 35,
+) -> tuple[bool, str]:
+    """Run bare-metal M68k Supervisor-mode binary on headless MAME (68ksbc, 3b1, next, mvme162)."""
+    with open(bin_path, "rb") as f:
+        raw = bytearray(f.read())
+    with open(meta_path, "r", encoding="utf-8") as f:
+        meta = json.load(f)
+    for off in meta["relocs32"]:
+        (val,) = struct.unpack_from(">I", raw, off)
+        struct.pack_into(">I", raw, off, (val + load_addr) & 0xffffffff)
+    entry_addr = (load_addr + meta["entry_offset"]) & 0xffffffff
+
+    tmp = tempfile.mkdtemp(prefix=f"og-mame-{driver}-")
+    try:
+        romdir = os.path.join(tmp, driver)
+        os.makedirs(romdir, exist_ok=True)
+        reloc_bin = os.path.join(tmp, "payload.bin")
+        with open(reloc_bin, "wb") as f:
+            f.write(raw)
+
+        # Create dummy boot ROM(s):
+        # - For 68ksbc (68000, no VBR): place the relocated 1024-byte vector table
+        #   at ROM 0x0000..0x03FF, with initial PC pointing to a `bra.s *` loop at 0x0400
+        #   until Lua loads RAM and jumps to entry_addr!
+        # - For 68010/68030/68040 (3b1, next, mvme162): dummy ROM loops on `bra.s *`
+        #   at 0x0008, then Lua loads RAM at load_addr and sets PC = entry_addr
+        #   (where _start installs VBR = load_addr).
+        if driver == "68ksbc":
+            rom = bytearray(12152)
+            rom[0:1024] = raw[0:1024]
+            struct.pack_into(">II", rom, 0, load_addr + 0x20000, 0x00000400)
+            # Spin at 0x0400 until Lua writes board_hint != 0 at load_addr+0x41c, then jmp entry_addr!
+            #   0x0400: tst.l (load_addr+0x41c).l  -> 4ab9 <addr32>
+            #   0x0406: beq.s 0x0400               -> 67f8
+            #   0x0408: jmp   (entry_addr).l       -> 4ef9 <entry32>
+            struct.pack_into(">HIHHI", rom, 0x0400, 0x4ab9, load_addr + 0x41c, 0x67f8, 0x4ef9, entry_addr)
+            with open(os.path.join(romdir, "t68k.bin"), "wb") as f:
+                f.write(rom)
+        elif driver == "3b1":
+            rom16k = bytearray(16384)
+            struct.pack_into(">IIH", rom16k, 0, 0x00440000, 0x00000008, 0x60fe)
+            # 3b1 bootrom is byte-interleaved across two 8 KB chips (even/odd)
+            with open(os.path.join(romdir, "72-00617.15c"), "wb") as f:
+                f.write(bytes(rom16k[0::2]))
+            with open(os.path.join(romdir, "72-00616.14c"), "wb") as f:
+                f.write(bytes(rom16k[1::2]))
+        elif driver == "next":
+            rom64k = bytearray(65536)
+            struct.pack_into(">IIH", rom64k, 0, 0x04040000, 0x00000008, 0x60fe)
+            with open(os.path.join(romdir, "rev_1.2.bin"), "wb") as f:
+                f.write(rom64k)
+        elif driver == "mvme162":
+            rom512k = bytearray(524288)
+            struct.pack_into(">IIH", rom512k, 0, 0x00040000, 0x00000008, 0x60fe)
+            with open(os.path.join(romdir, "162bug_4.0.bin"), "wb") as f:
+                f.write(rom512k)
+        else:
+            raise ValueError(f"unknown MAME M68k driver: {driver}")
+
+        log_path = os.path.join(tmp, "console.log")
+        lua_path = os.path.join(tmp, "run.lua")
+        lua_src = f"""
+local loaded = false
+local printed = 0
+local outf = io.open({log_path!r}, "wb")
+local base = {load_addr:#x}
+emu.register_frame_done(function()
+  local cpu = manager.machine.devices[":maincpu"]
+  local mem = cpu.spaces["program"]
+  if not loaded then
+    loaded = true
+    local f = assert(io.open({reloc_bin!r}, "rb"))
+    local data = f:read("*a")
+    f:close()
+    for i = 1, #data do
+      mem:write_u8(base + i - 1, string.byte(data, i))
+    end
+    mem:write_u32(base + 0x410, 0)
+    mem:write_u32(base + 0x414, 0)
+    mem:write_u32(base + 0x418, 0)
+    mem:write_u32(base + 0x41c, {board_hint})
+    {"" if driver == "68ksbc" else f'cpu.state["SR"].value = 0x2700; cpu.state["A7"].value = base + 0x20000; cpu.state["PC"].value = {entry_addr:#x}'}
+    return
+  end
+  local con_ptr = mem:read_u32(base + 0x410)
+  local len_word = mem:read_u32(base + 0x414)
+  local n = len_word & 0x7fffffff
+  if con_ptr ~= 0 and n > printed and n <= 65500 then
+    for i = printed, n - 1 do
+      outf:write(string.char(mem:read_u8(con_ptr + i)))
+    end
+    outf:flush()
+    printed = n
+  end
+  if (len_word & 0x80000000) ~= 0 then
+    outf:flush()
+    outf:close()
+    manager.machine:exit()
+  end
+end)
+"""
+        with open(lua_path, "w", encoding="utf-8") as f:
+            f.write(lua_src)
+
+        cmd = [
+            mame_bin, driver,
+            "-rompath", tmp,
+            "-video", "none",
+            "-sound", "none",
+            "-nothrottle",
+            "-skip_gameinfo",
+            "-seconds_to_run", str(timeout),
+            "-autoboot_script", lua_path,
+        ]
+        print(f"\n=== {label} ===")
+        print("$ " + " ".join(cmd))
+        try:
+            subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout + 5,
+            )
+        except subprocess.TimeoutExpired:
+            pass
+        out = ""
+        if os.path.exists(log_path):
+            with open(log_path, "r", encoding="latin-1", errors="replace") as f:
+                out = f.read()
+        return _print_interesting(out), out
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def run_m68k(mame_bin: str, check_strict: bool) -> int:
+    bdir = os.path.join(REPO_ROOT, "build", "m68k")
+    elf_path = os.path.join(bdir, "opcode-gym-m68k-linux.elf")
+    bin_path = os.path.join(bdir, "opcode-gym-m68k-mame.bin")
+    meta_path = os.path.join(bdir, "opcode-gym-m68k-mame.json")
+    failures = 0
+
+    # Known genuine QEMU 8.2.2 target/m68k bugs (verified via -d in_asm,op & M68000PRM):
+    # - cpu.68020_alu.pack_unpk.0: PACK/UNPK misdecoded as 2-byte OR.W/OR.L ("Disassembler disagrees with translator")
+    # - cpu.68020_full.cas2_cmp2.cmp2 & trap.user.68020_traps.chk2: CMP2/CHK2 unimplemented (raise SIGILL)
+    qemu_020_known = {
+        "cpu.68020_alu.pack_unpk.0",
+        "cpu.68020_full.cas2_cmp2.cmp2",
+        "trap.user.68020_traps.chk2",
+    }
+    qemu_060_known = {"cpu.68020_alu.pack_unpk.0"}
+
+    qemu_m68k = shutil.which("qemu-m68k") or ""
+    if qemu_m68k and os.path.exists(elf_path):
+        for label, cpu_arg, known in [
+            ("qemu-m68k (MC68000 Linux user-mode)",                "m68000", set()),
+            ("qemu-m68k (MC68010 Linux user-mode)",                "m68010", set()),
+            ("qemu-m68k (MC68020 + 68881 FPU Linux user-mode)",    "m68020", qemu_020_known),
+            ("qemu-m68k (MC68030 + 68882 FPU Linux user-mode)",    "m68030", qemu_020_known),
+            ("qemu-m68k (MC68040 + FPU Linux user-mode)",          "m68040", qemu_020_known),
+            ("qemu-m68k (MC68060 + FPU Linux user-mode)",          "m68060", qemu_060_known),
+        ]:
+            ok, out = run_cmd(label, [qemu_m68k, "-cpu", cpu_arg, elf_path], timeout=30)
+            if check_strict:
+                if not ok:
+                    failures += 1
+            elif _unexpected_fails(out, known):
+                failures += 1
+
+    # Known genuine MAME v0.264 Musashi m68030/m68040 bug (passes on MAME's new 68000 core):
+    # - priv.m68k.sr_usp.divs_min_m1: DIVS.W 0x80000000 / -1 zeroes Dn and clears V instead of
+    #   leaving Dn=0x80000000 unchanged with V=1.
+    mame_musashi_known = {"priv.m68k.sr_usp.divs_min_m1"}
+    if mame_bin and os.path.exists(mame_bin) and os.path.exists(bin_path):
+        for label, driver, load_addr, bhint, known in [
+            ("mame 68ksbc (MC68000 Supervisor + traps)",           "68ksbc",  0x00010000, 1, set()),
+            ("mame next (MC68030 + 68882 FPU Supervisor + traps)", "next",    0x04000000, 3, mame_musashi_known),
+            ("mame mvme162 (MC68040 + FPU Supervisor + traps)",    "mvme162", 0x00010000, 4, mame_musashi_known),
+        ]:
+            ok, out = _run_mame_m68k(mame_bin, label, driver, bin_path, meta_path, load_addr, bhint)
+            if check_strict:
+                if not ok:
+                    failures += 1
+            elif _unexpected_fails(out, known):
+                failures += 1
+
+    return failures
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("arch", choices=["alpha", "m88k", "mips", "mipsel", "ns32k", "ppc", "sparc", "sparc64", "x86_16", "all"])
+    ap.add_argument("arch", choices=["alpha", "m68k", "m88k", "mips", "mipsel", "ns32k", "ppc", "sparc", "sparc64", "x86_16", "all"])
     ap.add_argument("--gxemul", default=os.path.join(REPO_ROOT, "..", "gxemul", "gxemul"))
     ap.add_argument("--lemu", default=os.path.join(REPO_ROOT, "..", "lemu", "build-sys"))
     ap.add_argument("--qemu", default=shutil.which("qemu-alpha") or "")
@@ -807,6 +1004,8 @@ def main() -> int:
     failures = 0
     if args.arch in ("alpha", "all"):
         failures += run_alpha(args.gxemul, args.qemu, args.check_qemu)
+    if args.arch in ("m68k", "all"):
+        failures += run_m68k(args.mame, args.check_qemu)
     if args.arch in ("m88k", "all"):
         failures += run_m88k(args.gxemul, args.check_gxemul_known)
     if args.arch in ("mips", "all"):

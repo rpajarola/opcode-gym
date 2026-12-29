@@ -12,7 +12,7 @@ Cross-architecture CPU instruction set exerciser for **emulators** and **real ha
 # 1. Run full test & verification suite (host ASan/UBSan + build + emulators + coverage)
 python3 tools/test_all.py
 
-# 2. Build all targets (Alpha + m88k + MIPS BE/LE + NS32000 + PowerPC/POWER + SPARC + 16-bit x86)
+# 2. Build all targets (Alpha + m68k + m88k + MIPS BE/LE + NS32000 + PowerPC/POWER + SPARC + 16-bit x86)
 python3 tools/build.py all
 
 # 3. Run in gxemul / qemu / lemu / mame
@@ -20,6 +20,7 @@ python3 tools/run.py all --gxemul ../gxemul/gxemul --qemu qemu-alpha
 
 # 4. Show architectural coverage reports (tested vs untested spec items)
 python3 tools/coverage.py report alpha
+python3 tools/coverage.py report m68k
 python3 tools/coverage.py report m88k
 python3 tools/coverage.py report mips
 python3 tools/coverage.py report ns32k
@@ -34,6 +35,10 @@ python3 tools/coverage.py report x86_16
 - **Alpha (DEC 3000/400, AXPVME)**:
   - **Standalone (SRM)**: BOOTP/TFTP netboot `build/alpha/opcode-gym-alpha-srm.net` (`>>> boot ewa0`) or write `build/alpha/opcode-gym-alpha-srm.img` to a bootable disk/CD.
   - **User-mode (NetBSD/OpenBSD/Linux/OSF1)**: copy `build/alpha/opcode-gym-alpha-posix.c` and run `cc -o opcode-gym opcode-gym-alpha-posix.c && ./opcode-gym`.
+- **Motorola 68000 family (MC68000 / 68010 / 68020 / 68030 / 68040 / 68060 + MC68881 / MC68882 / 68040 FPU)**:
+  - **Standalone S-Record (`opcode-gym-m68k-srec.srec`)**: Motorola S-Record linked at `0x00010000` (entry `0x00010400`) for MVME147/MVME162/MVME167 Bug monitors or 68k SBCs.
+  - **Headless MAME (`68ksbc`, `next`, `mvme162`)**: `python3 tools/run.py m68k` runs `build/m68k/opcode-gym-m68k-mame.bin` in full Supervisor Mode across MC68000, MC68030+68882, and MC68040 (testing `VBR`/`MOVEC`, `MOVE SR` 68000 vs 68010+ user-mode rule, `MOVE USP`, Privilege Violation vec 8, Trace `T1` vec 9, odd-word Address Error vec 3).
+  - **Linux / POSIX**: run `build/m68k/opcode-gym-m68k-linux.elf` on `qemu-m68k` (`m68000`..`m68060`), or compile `build/m68k/opcode-gym-m68k-posix.c` natively on Linux/m68k, NetBSD/m68k, OpenBSD, SunOS 3/4, A/UX, or NeXTSTEP.
 - **Motorola 88k (MVME187, MVME188, MVME197, NCD 88k)**:
   - **Standalone (187/188/197-Bug)**: download `build/m88k/opcode-gym-m88k-mvme.srec` via serial/TFTP (`lo` / `niot` + `nbo`) and run `g 20000`.
   - **User-mode (OpenBSD/mvme88k, SysV/88)**: copy `build/m88k/opcode-gym-m88k-posix.c` and run `cc -o opcode-gym opcode-gym-m88k-posix.c && ./opcode-gym`.
@@ -61,6 +66,7 @@ python3 tools/coverage.py report x86_16
 | Arch | Status | Targets | Target Real Hardware |
 |---|---|---|---|
 | Alpha | Milestone 1 done | `gxemul`, `gxemul-pal`, `srm` (`.net`/`.img`/`.elf`), `linux`, `posix.c` | DEC 3000/400 (EV4), AXPVME |
+| Motorola 68k (`m68k`) | Done | `linux` (ELF32 `EM_68K`), `mame` (`68ksbc`/`next`/`mvme162`), `srec`, `posix.c` | MC68000, MC68010, MC68020/030 + 68881/68882, MC68040, MC68060 (Sun-3, NeXT, MVME147/162, Amiga, Mac, Atari) |
 | m88k | Milestone 2 done | `gxemul`, `mvme` (`.srec`/`.elf`), `posix.c` | MVME187, MVME188, MVME197 (88110), NCD 88k |
 | MIPS (BE & LE) | Milestone 3 done | `gxemul`, `malta32/64`, `dec-prom` (`.ecoff`/`.elf`), `linux`, `posix.c` | DECstation 3100 (R2000), SGI Indigo (R3000), DECstation 5000/240 |
 | NS32000 | Done | `mame` (PIC `.bin` for `db32016`/`ceres1`/`pc532`), `pc532` (`.bin`/`.elf`), `posix.c` | DB32016 (NS32016), Ceres-1 (NS32032), PC532 (NS32532+NS32381) |

@@ -47,16 +47,18 @@ def main() -> int:
     step("Verify NS32000 assembler against NSC manual vectors", [sys.executable, "test/test_asm_ns32k.py"])
     step("Cross-check 16-bit x86 assembler against GNU as", [sys.executable, "test/test_asm_x86_16.py"])
     step("Verify SPARC assembler against V7/V8/V9 manual vectors", [sys.executable, "test/test_asm_sparc.py"])
-    step("Build all targets (alpha, m88k, mips, mipsel, ns32k, ppc, sparc, sparc64, x86_16) & validate coverage.yaml",
+    step("Verify M68k assembler against M68000PRM manual vectors", [sys.executable, "test/test_asm_m68k.py"])
+    step("Build all targets (alpha, m68k, m88k, mips, mipsel, ns32k, ppc, sparc, sparc64, x86_16) & validate coverage.yaml",
          [sys.executable, "tools/build.py", "all"])
     step(
-        "Syntax-check all 8 generated POSIX C wrappers",
+        "Syntax-check all 9 generated POSIX C wrappers",
         [
             "sh", "-c",
             " && ".join(
                 f"gcc -std=c99 -D_POSIX_C_SOURCE=200809L -fsyntax-only -Wall -Wextra -Werror {p}"
                 for p in [
                     "build/alpha/opcode-gym-alpha-posix.c",
+                    "build/m68k/opcode-gym-m68k-posix.c",
                     "build/m88k/opcode-gym-m88k-posix.c",
                     "build/mips/opcode-gym-mips-posix.c",
                     "build/mipsel/opcode-gym-mipsel-posix.c",
@@ -69,7 +71,7 @@ def main() -> int:
         ],
     )
     step("Run all architectures on emulators", [sys.executable, "tools/run.py", "all"])
-    for arch in ("alpha", "m88k", "mips", "ns32k", "ppc", "sparc", "sparc64", "x86_16"):
+    for arch in ("alpha", "m68k", "m88k", "mips", "ns32k", "ppc", "sparc", "sparc64", "x86_16"):
         step(f"Coverage report ({arch})", [sys.executable, "tools/coverage.py", "report", arch])
     print("\nALL CHECKS PASSED")
     return 0

@@ -8,6 +8,7 @@ from tools.minicc.lexer import preprocess, tokenize
 from tools.minicc.parser import Parser
 from tools.minicc.ir import IRBuilder
 from tools.minicc.backend_alpha import compile_alpha
+from tools.minicc.backend_m68k import compile_m68k
 from tools.minicc.backend_m88k import compile_m88k
 from tools.minicc.backend_mips import compile_mips
 from tools.minicc.backend_ns32k import compile_ns32k
@@ -19,6 +20,7 @@ from tools.minicc.backend_x86_16 import compile_x86_16
 
 ARCH_PTR_SIZE = {
     "alpha": 8,
+    "m68k": 4,
     "m88k": 4,
     "mips": 4,
     "mipsel": 4,
@@ -40,6 +42,8 @@ def compile_file(path: str, arch: str = "alpha", defines: dict[str, str] | None 
     ir = IRBuilder(prog).build()
     if arch == "alpha":
         return compile_alpha(ir)
+    if arch == "m68k":
+        return compile_m68k(ir)
     if arch == "m88k":
         return compile_m88k(ir)
     if arch == "mips":

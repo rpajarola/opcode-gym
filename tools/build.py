@@ -22,6 +22,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from arch.alpha.gen_suite import build_alpha_suite
+from arch.m68k.gen_suite import build_m68k_suite
 from arch.m88k.gen_suite import build_m88k_suite
 from arch.mips.gen_suite import build_mips_suite
 from arch.ns32k.gen_suite import build_ns32k_suite
@@ -30,6 +31,7 @@ from arch.sparc.gen_suite import build_sparc_suite
 from arch.sparc64.gen_suite import build_sparc64_suite
 from arch.x86_16.gen_suite import build_x86_16_suite
 from tools.asm.alpha import AlphaAssembler
+from tools.asm.m68k import M68kAssembler
 from tools.asm.m88k import M88kAssembler
 from tools.asm.mips import MipsAssembler
 from tools.asm.ns32k import Ns32kAssembler
@@ -39,7 +41,7 @@ from tools.asm.x86_16 import X86_16Assembler
 from tools.coverage import validate as validate_coverage
 from tools.img.aout_sparc import OBP_LOAD_ADDR, build_sparc_aout
 from tools.img.ecoff import build_ecoff
-from tools.img.elf import EM_88K, EM_ALPHA, EM_MIPS, EM_NS32K, EM_PPC, EM_SPARC, EM_SPARCV9, build_elf32, build_elf64
+from tools.img.elf import EM_68K, EM_88K, EM_ALPHA, EM_MIPS, EM_NS32K, EM_PPC, EM_SPARC, EM_SPARCV9, build_elf32, build_elf64
 from tools.img.mz_exe import build_bios_floppy, build_mz_exe
 from tools.img.posix_c import emit_posix_c
 from tools.img.srec import build_srec
@@ -730,13 +732,106 @@ def build_sparc64(outdir: str) -> None:
             print(f"Built {out_path} ({len(c_src)} bytes, {len(img.relocs64)} relocs)")
 
 
+def build_m68k(outdir: str) -> None:
+    os.makedirs(outdir, exist_ok=True)
+    harness_asm = compile_file(os.path.join(REPO_ROOT, "core", "harness.c"), arch="m68k")
+    suite_asm, manifest = build_m68k_suite()
+
+    manifest_path = os.path.join(outdir, "manifest.json")
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+    errs = validate_coverage("m68k", set(manifest["specs"]), set(manifest["ids"]))
+    if errs:
+        for e in errs:
+            print(f"COVERAGE VALIDATION ERROR: {e}", file=sys.stderr)
+        raise SystemExit(1)
+
+    targets = [
+        ("linux", "rt/m68k/rt_linux.S",       0x80000000, "elf32"),
+        ("posix", "rt/m68k/rt_posix_entry.S", 0x00000000, "posix_c"),
+        ("mame",  "rt/m68k/rt_mame.S",        0x00010000, "mame"),
+    ]
+    for name, rt_rel, base_vaddr, fmt in targets:
+        rt_src = open(os.path.join(REPO_ROOT, rt_rel), "r", encoding="utf-8").read()
+        asm = M68kAssembler()
+        asm.add_source(rt_src)
+        asm.add_source(harness_asm)
+        asm.add_source(suite_asm)
+        img = asm.assemble()
+        entry_off = img.symbols["_start"]
+
+        if fmt == "elf32":
+            elf_bytes = build_elf32(
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                base_vaddr=base_vaddr,
+                entry_offset=entry_off,
+                relocs32=img.relocs32,
+                symbols=img.symbols,
+                machine=EM_68K,
+                big_endian=True,
+            )
+            out_path = os.path.join(outdir, f"opcode-gym-m68k-{name}.elf")
+            with open(out_path, "wb") as f:
+                f.write(elf_bytes)
+            os.chmod(out_path, 0o755)
+            lst_path = os.path.join(outdir, f"opcode-gym-m68k-{name}.lst")
+            with open(lst_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(img.listing) + "\n")
+            print(f"Built {out_path} ({len(elf_bytes)} bytes, {len(img.relocs32)} relocs)")
+        elif fmt == "posix_c":
+            c_src = emit_posix_c(
+                arch="m68k",
+                image=bytes(img.data),
+                bss_size=img.bss_size,
+                entry_offset=entry_off,
+                relocs=img.relocs32,
+                ptr_bits=32,
+                big_endian=True,
+                rt_posix_template_path=os.path.join(REPO_ROOT, "rt", "posix", "rt_posix.c"),
+            )
+            out_path = os.path.join(outdir, "opcode-gym-m68k-posix.c")
+            with open(out_path, "w", encoding="utf-8") as f:
+                f.write(c_src)
+            print(f"Built {out_path} ({len(c_src)} bytes, {len(img.relocs32)} relocs)")
+        elif fmt == "mame":
+            # Save unrelocated flat image + relocs so tools/run.py can load at any board RAM base!
+            raw_path = os.path.join(outdir, "opcode-gym-m68k-mame.bin")
+            with open(raw_path, "wb") as f:
+                f.write(img.data)
+            meta_path = os.path.join(outdir, "opcode-gym-m68k-mame.json")
+            with open(meta_path, "w", encoding="utf-8") as f:
+                json.dump({
+                    "entry_offset": entry_off,
+                    "bss_size": img.bss_size,
+                    "relocs32": img.relocs32,
+                }, f)
+            lst_path = os.path.join(outdir, "opcode-gym-m68k-mame.lst")
+            with open(lst_path, "w", encoding="utf-8") as f:
+                f.write("\n".join(img.listing) + "\n")
+            # Also emit Motorola S-Record linked at 0x00010000 for real MVME / 68k SBC hardware!
+            srec_text = build_srec(
+                bytes(img.data),
+                base_addr=base_vaddr,
+                entry_offset=entry_off,
+                relocs32=img.relocs32,
+                big_endian=True,
+                header_name="opcode-gym-m68k",
+            )
+            srec_path = os.path.join(outdir, "opcode-gym-m68k-srec.srec")
+            with open(srec_path, "w", encoding="utf-8") as f:
+                f.write(srec_text)
+            print(f"Built {raw_path} + {srec_path} ({len(img.data)} bytes, {len(img.relocs32)} relocs)")
+
+
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: tools/build.py <alpha|m88k|mips|mipsel|ns32k|ppc|sparc|sparc64|x86_16|all>")
+        print("usage: tools/build.py <alpha|m68k|m88k|mips|mipsel|ns32k|ppc|sparc|sparc64|x86_16|all>")
         return 1
     arch = sys.argv[1]
     if arch == "all":
         build_alpha(os.path.join(REPO_ROOT, "build", "alpha"))
+        build_m68k(os.path.join(REPO_ROOT, "build", "m68k"))
         build_m88k(os.path.join(REPO_ROOT, "build", "m88k"))
         build_mips(os.path.join(REPO_ROOT, "build", "mips"), big_endian=True)
         build_mips(os.path.join(REPO_ROOT, "build", "mipsel"), big_endian=False)
@@ -749,6 +844,9 @@ def main() -> int:
     outdir = os.path.join(REPO_ROOT, "build", arch)
     if arch == "alpha":
         build_alpha(outdir)
+        return 0
+    if arch == "m68k":
+        build_m68k(outdir)
         return 0
     if arch == "m88k":
         build_m88k(outdir)

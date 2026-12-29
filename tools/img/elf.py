@@ -10,6 +10,7 @@ from __future__ import annotations
 import struct
 
 EM_ALPHA = 0x9026
+EM_68K = 4
 EM_MIPS = 8
 EM_PPC = 20
 EM_88K = 5

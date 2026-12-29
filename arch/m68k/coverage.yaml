@@ -1,0 +1,184 @@
+arch: m68k
+manuals:
+  prm: "Motorola M68000 Family Programmer's Reference Manual (M68000PM/AD, 1992)"
+  cpu32: "Motorola CPU32 Reference Manual (CPU32RM/AD, 1996)"
+  m68060: "Motorola M68060 User's Manual (MC68060UM/AD)"
+
+items:
+  # --- Classic MC68000 Core Integer, Logic, Shifts, Mul/Div, BCD, Memory, Control ---
+  m68k.inst.alu:
+    kind: instruction
+    variants: [mc68000, mc68010, mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.4 (ADD/SUB/ADDI/SUBI/ADDQ/SUBQ/ADDX/SUBX/NEG/NEGX/CLR/CMP/CMPI/CMPM/ADDA/SUBA/CMPA/EXT/TST on .B/.W/.L with exact X,N,Z,V,C)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.alu.add_sub_sz, int.alu.addx_subx_z, int.alu.neg_cmp_addr, int.alu.clr_ext_tst]
+    verified_hw: []
+
+  m68k.inst.logic_shift:
+    kind: instruction
+    variants: [mc68000, mc68010, mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.4 (AND/OR/EOR/NOT/ANDI/ORI/EORI + CCR imm, ASL/ASR/LSL/LSR/ROL/ROR/ROXL/ROXR reg/imm/mem, ASL sticky-V, count=0 rules)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.shift_bit.logic, int.shift_bit.asl_asr_lsl_lsr, int.shift_bit.rol_ror_rox, int.shift_bit.bitops]
+    verified_hw: []
+
+  m68k.inst.muldiv16:
+    kind: instruction
+    variants: [mc68000, mc68010, mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.4 (MULU.W/MULS.W 16x16->32, DIVU.W/DIVS.W 32/16->16r:16q signed remainder, overflow leaves Dn unchanged with V=1)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [int.muldiv16.mul, int.muldiv16.div_ok, int.muldiv16.div_ovf]
+    verified_hw: []
+
+  m68k.inst.bcd:
+    kind: instruction
+    variants: [mc68000, mc68010, mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.4 (ABCD/SBCD/NBCD reg & -(An) forms, decimal carry/borrow and sticky-Z)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.bcd.abcd_sbcd, int.bcd.nbcd_mem]
+    verified_hw: []
+
+  m68k.inst.data_ea:
+    kind: instruction
+    variants: [mc68000, mc68010, mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.2 & Sec.4 (MOVE/MOVEA/MOVEQ/LEA/PEA/EXG/SWAP/LINK/UNLK/MOVEM/TAS, byte SP +/-2 alignment, d16(An)/d8(An,Xn)/PC-rel)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [mem.data_ea.modes_sp, mem.data_ea.movem, mem.data_ea.exg_swap_tas]
+    verified_hw: []
+
+  m68k.inst.movep:
+    kind: instruction
+    variants: [mc68000, mc68010, mc68020, mc68030, mc68040]
+    mode: user
+    spec: "prm Sec.4 (MOVEP.W/MOVEP.L alternating-byte peripheral transfer; unimplemented in 68060 hardware)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [mem.movep.wl]
+    verified_hw: []
+
+  m68k.inst.control:
+    kind: instruction
+    variants: [mc68000, mc68010, mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.4 (All 14 Bcc conditions, BRA/BSR/JMP/JSR/RTS/RTR, Scc upper-byte preservation, DBcc 16-bit counter & early exit, CHK.W)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [ctl.flow.bcc_all, ctl.flow.scc_dbcc, ctl.flow.rtr_chk]
+    verified_hw: []
+
+  # --- MC68010 Extensions ---
+  m68k.inst.68010:
+    kind: instruction
+    variants: [mc68010, mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.4 (MOVE CCR,<ea>, RTD #disp)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.68010.move_ccr, cpu.68010.rtd]
+    verified_hw: []
+
+  # --- MC68020 / MC68030 Extensions ---
+  m68k.inst.68020_misc:
+    kind: instruction
+    variants: [mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.4 (EXTB.L, LINK.L, Bcc.L/BSR.L, PACK/UNPK reg & mem, TRAPcc non-trapping & trapping, CHK.L)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [cpu.68020_alu.extb_linkl_bccl, cpu.68020_alu.pack_unpk, cpu.68020_alu.trapcc_chkl]
+    verified_hw: []
+
+  m68k.inst.68020_muldiv:
+    kind: instruction
+    variants: [mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.4 (32x32->32/64 MULU.L/MULS.L, 32/32 DIVU.L/DIVS.L/DIVUL.L/DIVSL.L, 64/32 DIVU.L/DIVS.L + overflow)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [cpu.68020_muldiv.mul32, cpu.68020_muldiv.div32, cpu.68020_muldiv.muldiv64]
+    verified_hw: []
+
+  m68k.inst.68020_bf:
+    kind: instruction
+    variants: [mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.4 (BFTST/BFEXTU/BFEXTS/BFCHG/BFCLR/BFSET/BFFFO/BFINS on Dn wrap-around and memory signed offsets)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [cpu.68020_bf.reg_ops, cpu.68020_bf.mem_ops, cpu.68020_bf.bfffo]
+    verified_hw: []
+
+  m68k.inst.68020_ea_cas:
+    kind: instruction
+    variants: [mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.2 & Sec.4 (Scaled index *2/*4/*8, full ext bd32, memory-indirect pre/post-indexed, CAS.B/W/L, CAS2.L, CMP2/CHK2)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [cpu.68020_ea_cas.ea_full, cpu.68020_ea_cas.cas, cpu.68020_full.cas2_cmp2]
+    verified_hw: []
+
+  # --- MC68040 / MC68060 Extensions ---
+  m68k.inst.68040:
+    kind: instruction
+    variants: [mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.4 (MOVE16 16-byte aligned cache-line copy with postincrement)"
+    coverage: { normal: tested, edge: n/a, trap: n/a }
+    tests: [cpu.68040.move16]
+    verified_hw: []
+
+  # --- MC68881 / MC68882 / 68040 / 68060 Floating-Point ---
+  m68k.inst.fpu_core:
+    kind: instruction
+    variants: [mc68881, mc68882, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.5 (FMOVE .B/.W/.L/.S/.D/.X, 80-bit extended 64-bit significand precision, FADD/FSUB/FMUL/FDIV/FSQRT/FABS/FNEG/FINT/FINTRZ, FCMP/FTST/FBcc/FScc, FPCR rounding, FPSR, FMOVEM.X)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.core.arith_ext80, fp.core.conv_fmt, fp.core.cmp_fbcc_fscc, fp.core.fpcr_fpsr_fmovem]
+    verified_hw: []
+
+  m68k.inst.fpu_68881:
+    kind: instruction
+    variants: [mc68881, mc68882]
+    mode: user
+    spec: "prm Sec.5 (FMOVECR ROM constants, FMOD/FREM quotient byte, FSCALE/FGETEXP/FGETMAN, FSIN/FCOS/FSINCOS/FETOX/FLOGN/FATAN)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.68881.fmovecr_scale, fp.68881.fmod_frem, fp.68881.transcend]
+    verified_hw: []
+
+  m68k.inst.fpu_68040:
+    kind: instruction
+    variants: [mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.5 (68040 single/double precision rounded instructions FSADD/FDADD/FSMUL/FDMUL/FSDIV/FDDIV/FSSQRT/FDSQRT)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [fp.68040.fs_fd_round]
+    verified_hw: []
+
+  # --- Supervisor Mode & Exception Handling ---
+  m68k.inst.supervisor:
+    kind: instruction
+    variants: [mc68000, mc68010, mc68020, mc68030, mc68040, mc68060]
+    mode: priv
+    spec: "prm Sec.6 (MOVE SR, MOVE USP, MOVEC VBR/SFC/DFC, Privilege Violation vec 8, 68000 vs 68010+ user MOVE SR rule, Trace T1 vec 9, TRAP #n exact vector & 68010+ format word)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [priv.m68k.sr_usp, priv.m68k.movec_vbr, priv.m68k.priv_viol, priv.m68k.move_sr_68k, priv.m68k.trace_t1, priv.m68k.trap_vec]
+    verified_hw: []
+
+  # --- Architectural Behaviors ---
+  m68k.behav.ccr_quirks:
+    kind: behavior
+    variants: [mc68000, mc68010, mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.1 & Sec.4 (ADDX/SUBX/ABCD/SBCD sticky-Z; ASL sticky-V; shift count=0 preserves X; ROXL/ROXR count=0 sets C=X; ADDA/SUBA/MOVEA/LEA preserve CCR; byte -(SP)/(SP)+ adjusts SP by 2)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [int.alu.addx_subx_z, int.shift_bit.asl_asr_lsl_lsr, mem.data_ea.modes_sp]
+    verified_hw: []
+
+  m68k.behav.traps:
+    kind: behavior
+    variants: [mc68000, mc68010, mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.8 (Illegal 0x4AFC vec 4, Line-A 0xA000 vec 10, Zero Divide vec 5, CHK/CHK2 vec 6, TRAPV/TRAPcc vec 7, 68000/68010 odd-word Address Error vec 3)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [trap.user.illegal, trap.user.linea, trap.user.div0, trap.user.chk_trapv, trap.user.68020_traps, priv.m68k.addr_err]
+    verified_hw: []
