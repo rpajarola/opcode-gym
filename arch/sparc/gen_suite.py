@@ -1261,6 +1261,53 @@ def build_sparc_suite() -> tuple[str, dict]:
 
     sb.add_group("cpu.sup", CAP_SPARC_V7 | CAP_SPARC_SUP | CAP_SPARC_TRAPS, 0, 1, sup_cases)
 
+    # =========================================================================
+    # 15. guard.* — Cross-Generation Must-Trap, Ignored-NOP, and Repurposed Checks
+    # =========================================================================
+    # Ignored / Architectural-NOP on V7/V8: STBAR (rd %asr15, %g0 = 0x8143c000) MUST NOT trap!
+    sb.add_thunk("thk_sp_stbar_nop", [
+        "\tmov\t0x5a, %g1",
+        "\t.word\t0x8143c000",          # STBAR (NOP on V7, store barrier on V8/V9)
+    ] + _store_u32("%g1") + ["\tretl", "\tnop"])
+    sb.add_thunk("thk_sp_g_umul",   ["\tumul\t%g0, %g0, %g1", "\tretl", "\tnop"])
+    sb.add_thunk("thk_sp_g_udiv",   ["\tmov\t1, %g1", "\tudiv\t%g1, %g1, %g2", "\tretl", "\tnop"])
+    sb.add_thunk("thk_sp_g_fsmuld", ["\tfsmuld\t%f0, %f0, %f2", "\tretl", "\tnop"])
+    sb.add_thunk("thk_sp_g_mulx",   ["\tmulx\t%g0, %g0, %g1", "\tretl", "\tnop"])
+    sb.add_thunk("thk_sp_g_popc",   ["\tpopc\t%g0, %g1", "\tretl", "\tnop"])
+    sb.add_thunk("thk_sp_g_op2c",   ["\t.word\t0x83600001", "\tretl", "\tnop"])  # SCAN(SPARClite) / MOVcc(V9)
+    sb.add_thunk("thk_sp_g_fzero",  ["\tfzero\t%f0", "\tretl", "\tnop"])
+
+    sb.add_group("guard.stbar_nop", CAP_SPARC_V7, 0, 0, [
+        _case("thk_sp_stbar_nop", "guard.stbar_nop.0", "sparc.behav.gen_guard",
+              0x8143c000, exp0=0x5a),
+    ])
+    sb.add_group("guard.no_v8", CAP_SPARC_V7 | CAP_SPARC_TRAPS, CAP_SPARC_V8_MULDIV, 0, [
+        _case("thk_sp_g_umul", "guard.no_v8.umul", "sparc.behav.gen_guard",
+              _enc("umul %g0, %g0, %g1"), exp0=0x02, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_sp_g_udiv", "guard.no_v8.udiv", "sparc.behav.gen_guard",
+              _enc("udiv %g1, %g1, %g2"), exp0=0x02, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    # Unimplemented FPop (FSMULD on V7 / MicroSPARC I) raises fp_exception tt=0x08 (SIGFPE), not tt=0x02!
+    sb.add_group("guard.no_fsmuld", CAP_SPARC_V7 | CAP_SPARC_FPU | CAP_SPARC_TRAPS, CAP_SPARC_V8_FSMULD, 0, [
+        _case("thk_sp_g_fsmuld", "guard.no_fsmuld.0", "sparc.behav.gen_guard",
+              _enc("fsmuld %f0, %f0, %f2"), exp0=0x08, exp_trap=OG_TRAP_ARITH),
+    ])
+    sb.add_group("guard.no_v9", CAP_SPARC_V7 | CAP_SPARC_TRAPS, CAP_SPARC_V9, 0, [
+        _case("thk_sp_g_mulx", "guard.no_v9.mulx", "sparc.behav.gen_guard",
+              _enc("mulx %g0, %g0, %g1"), exp0=0x02, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_sp_g_popc", "guard.no_v9.popc", "sparc.behav.gen_guard",
+              _enc("popc %g0, %g1"), exp0=0x02, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    # Repurposed op=2, op3=0x2C: SCAN on SPARClite, MOVcc on V9 -> MUST trap illegal on V7/V8!
+    sb.add_group("guard.op2c_ill", CAP_SPARC_V7 | CAP_SPARC_TRAPS, CAP_SPARC_V9 | CAP_SPARC_SPARCLITE, 0, [
+        _case("thk_sp_g_op2c", "guard.op2c_ill.0", "sparc.behav.gen_guard",
+              0x83600001, exp0=0x02, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    sb.add_group("guard.no_vis1", CAP_SPARC_V7 | CAP_SPARC_FPU | CAP_SPARC_TRAPS, CAP_SPARC_VIS1, 0, [
+        _case("thk_sp_g_fzero", "guard.no_vis1.fzero", "sparc.behav.gen_guard",
+              _enc("fzero %f0"), exp0=0x02, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+
     cov = load_coverage("sparc")
     cov_counts = compute_counts(cov)
     asm = sb.emit_asm(cov_counts)

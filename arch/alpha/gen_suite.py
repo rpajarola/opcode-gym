@@ -1441,6 +1441,37 @@ def build_alpha_suite(seed: int = 0xA1FA2026) -> tuple[str, dict]:
     sb.add_group("trap.ev4_fen", CAP_ALPHA_BASE | CAP_ALPHA_FPU | CAP_ALPHA_TRAPS,
                  CAP_ALPHA_INF_RND, 0, ev4_fen_cases)
 
+    # Cross-generation guards:
+    # - Ignored / architectural hint opcodes (AMASK, IMPLVER, FETCH) MUST NOT trap on EV4/EV5/EV6!
+    # - BWX (SEXTB/SEXTW) and CIX (CTPOP) MUST trap OPCDEC (0x13e0 / SIGILL) on EV4/EV5!
+    sb.add_thunk("thk_a_hints", [
+        "\tlda\t$1, 0x1ff($31)",
+        "\tamask\t$1, $2",              # EV4/EV5: ignored -> returns $1 (0x1ff); never traps!
+        "\timplver\t$3",                # EV4: 0, EV5: 1, EV6: 2; never traps!
+        "\t.long\t0x601e8000",          # FETCH 0($30): architectural hint NOP
+        "\tlda\t$0, 0x5a($31)",
+        "\tstq\t$0, 24($16)",
+        "\tret\t$31, ($26), 1",
+    ])
+    sb.add_thunk("thk_a_g_sextb", ["\t.long\t0x73e00000", "\tret\t$31, ($26), 1"])  # sextb $31, $0 (BWX)
+    sb.add_thunk("thk_a_g_sextw", ["\t.long\t0x73e00020", "\tret\t$31, ($26), 1"])  # sextw $31, $0 (BWX)
+    sb.add_thunk("thk_a_g_ctpop", ["\t.long\t0x73e00600", "\tret\t$31, ($26), 1"])  # ctpop $31, $0 (CIX)
+
+    sb.add_group("guard.alpha_hints", CAP_ALPHA_BASE, 0, 0, [
+        _case("thk_a_hints", "guard.alpha_hints.amask_implver_fetch", "alpha.behav.gen_guard",
+              0x601e8000, exp0=0x5a),
+    ])
+    sb.add_group("guard.no_bwx", CAP_ALPHA_BASE | CAP_ALPHA_TRAPS, CAP_ALPHA_BWX, 0, [
+        _case("thk_a_g_sextb", "guard.no_bwx.sextb", "alpha.behav.gen_guard",
+              0x73e00000, exp0=0x13e0, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_a_g_sextw", "guard.no_bwx.sextw", "alpha.behav.gen_guard",
+              0x73e00020, exp0=0x13e0, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    sb.add_group("guard.no_cix", CAP_ALPHA_BASE | CAP_ALPHA_TRAPS, CAP_ALPHA_CIX, 0, [
+        _case("thk_a_g_ctpop", "guard.no_cix.ctpop", "alpha.behav.gen_guard",
+              0x73e00600, exp0=0x13e0, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+
     cov = load_coverage("alpha")
     cov_counts = compute_counts(cov)
     asm = sb.emit_asm(cov_counts)

@@ -1191,6 +1191,16 @@ def build_m68k_suite() -> tuple[str, dict]:
         "\tmovem.l\t(sp)+, d2/a2",
         "\trts",
     ])
+    sb.add_thunk("thk_020_unalign_ok", [
+        "\tmovea.l\t4(sp), a0",
+        "\tmovea.l\t44(a0), a1",
+        "\tmove.l\t#0x11223344, 0(a1)",
+        "\tmoveq\t#0, d0",
+        "\tmove.w\t1(a1), d0",           # odd word read: 0x2233 on 68020+!
+        "\tclr.l\t24(a0)",
+        "\tmove.l\td0, 28(a0)",
+        "\trts",
+    ])
     sb.add_group("cpu.68020_ea_cas", CAP_68020, 0, 0, [
         _case("thk_020_ea_full", "cpu.68020_ea_cas.ea_full.0", "m68k.inst.68020_ea_cas",
               _enc("move.l ([4, a2, d2.l*2], 12), d0"),
@@ -1198,6 +1208,9 @@ def build_m68k_suite() -> tuple[str, dict]:
         _case("thk_020_cas", "cpu.68020_ea_cas.cas.0", "m68k.inst.68020_ea_cas",
               _enc("cas.l d0, d1, (a2)"),
               exp0=(0x55667788 << 32) | 0x55667788),
+        # On 68020+, odd-byte word/long access SUCCEEDS (whereas 68000/68010 trap Address Error vec 3!)
+        _case("thk_020_unalign_ok", "cpu.68020_ea_cas.unalign.word_ok", "m68k.behav.gen_guard",
+              _enc("move.w 1(a1), d0"), exp0=0x2233),
     ])
 
     sb.add_thunk("thk_020_cas2", [
@@ -1651,6 +1664,98 @@ def build_m68k_suite() -> tuple[str, dict]:
     sb.add_group("priv.m68k_align", CAP_SUPERVISOR, CAP_68020, 1, [
         _case("thk_priv_addr_err", "priv.m68k.addr_err.odd_word", "m68k.behav.traps",
               _enc("move.w 1(a1), d0"), exp0=3, exp_trap=OG_TRAP_UNALIGN),
+    ])
+
+    # =========================================================================
+    # 18. guard.* — Cross-Generation Negative ("Must-Trap") Checks
+    # =========================================================================
+    sb.add_thunk("thk_g_move_ccr", ["\tmove\tccr, d0", "\trts"])
+    sb.add_thunk("thk_g_rtd",      ["\trtd\t#0"])
+    sb.add_thunk("thk_g_extb",     ["\textb.l\td0", "\trts"])
+    sb.add_thunk("thk_g_mulul",    ["\tmulu.l\td0, d1", "\trts"])
+    sb.add_thunk("thk_g_bfextu",   ["\tbfextu\td0{#0:#4}, d1", "\trts"])
+    sb.add_thunk("thk_g_pack",     ["\tpack\td0, d1, #0", "\trts"])
+    sb.add_thunk("thk_g_cas", [
+        "\tmovea.l\t4(sp), a0",
+        "\tmovea.l\t44(a0), a1",
+        "\tcas.l\td0, d1, (a1)",
+        "\trts",
+    ])
+    sb.add_thunk("thk_g_cas2", [
+        "\tmovea.l\t4(sp), a0",
+        "\tmovea.l\t44(a0), a1",
+        "\tcas2.l\td0:d1, d0:d1, (a1):(a1)",
+        "\trts",
+    ])
+    sb.add_thunk("thk_g_divu64", [
+        "\tmoveq\t#0, d0",
+        "\tmoveq\t#1, d1",
+        "\tdivu.l\td1, d0:d1",
+        "\trts",
+    ])
+    sb.add_thunk("thk_g_movep", [
+        "\tmovea.l\t4(sp), a0",
+        "\tmovea.l\t44(a0), a1",
+        "\tmovep.w\t0(a1), d0",
+        "\trts",
+    ])
+    sb.add_thunk("thk_g_move16", [
+        "\tmovea.l\t4(sp), a0",
+        "\tmovea.l\t44(a0), a0",
+        "\tlea\t16(a0), a1",
+        "\tmove16\t(a0)+, (a1)+",
+        "\trts",
+    ])
+    sb.add_thunk("thk_g_fnop", ["\tfnop", "\trts"])
+
+    # On MC68000 (excl CAP_68010): 68010/68020/68040 instructions MUST trap Illegal/Line-F!
+    sb.add_group("guard.no_68010", 0, CAP_68010, 0, [
+        _case("thk_g_move_ccr", "guard.no_68010.move_ccr", "m68k.behav.gen_guard",
+              _enc("move ccr, d0"), exp0=4, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_rtd", "guard.no_68010.rtd", "m68k.behav.gen_guard",
+              _enc("rtd #0"), exp0=4, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_extb", "guard.no_68010.extb_l", "m68k.behav.gen_guard",
+              _enc("extb.l d0"), exp0=4, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_bfextu", "guard.no_68010.bfextu", "m68k.behav.gen_guard",
+              _enc("bfextu d0{#0:#4}, d1"), exp0=4, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_pack", "guard.no_68010.pack", "m68k.behav.gen_guard",
+              _enc("pack d0, d1, #0"), exp0=4, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_move16", "guard.no_68010.move16", "m68k.behav.gen_guard",
+              _enc("move16 (a0)+, (a1)+"), exp0=11, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    # On MC68010 (req CAP_68010, excl CAP_68020): 68020/68040 instructions MUST trap!
+    sb.add_group("guard.no_68020", CAP_68010, CAP_68020, 0, [
+        _case("thk_g_extb", "guard.no_68020.extb_l", "m68k.behav.gen_guard",
+              _enc("extb.l d0"), exp0=4, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_mulul", "guard.no_68020.mulu_l", "m68k.behav.gen_guard",
+              _enc("mulu.l d0, d1"), exp0=4, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_bfextu", "guard.no_68020.bfextu", "m68k.behav.gen_guard",
+              _enc("bfextu d0{#0:#4}, d1"), exp0=4, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_pack", "guard.no_68020.pack", "m68k.behav.gen_guard",
+              _enc("pack d0, d1, #0"), exp0=4, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_cas", "guard.no_68020.cas_l", "m68k.behav.gen_guard",
+              _enc("cas.l d0, d1, (a1)"), exp0=4, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_move16", "guard.no_68020.move16", "m68k.behav.gen_guard",
+              _enc("move16 (a0)+, (a1)+"), exp0=11, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    # On MC68020/68030 (req CAP_68020, excl CAP_68040): 68040 MOVE16 MUST trap Line-F!
+    sb.add_group("guard.no_68040", CAP_68020, CAP_68040, 0, [
+        _case("thk_g_move16", "guard.no_68040.move16", "m68k.behav.gen_guard",
+              _enc("move16 (a0)+, (a1)+"), exp0=11, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    # On MC68060: removed 68020 ops (CAS2, 64-bit DIVU.L, MOVEP) MUST trap Unimplemented Integer!
+    sb.add_group("guard.68060_removed", CAP_68060, 0, 0, [
+        _case("thk_g_cas2", "guard.68060_removed.cas2", "m68k.behav.gen_guard",
+              _enc("cas2.l d0:d1, d0:d1, (a1):(a1)"), exp0=61, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_divu64", "guard.68060_removed.divu64", "m68k.behav.gen_guard",
+              _enc("divu.l d1, d0:d1"), exp0=61, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_movep", "guard.68060_removed.movep", "m68k.behav.gen_guard",
+              _enc("movep.w 0(a1), d0"), exp0=61, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    # On FPU-less CPUs (excl CAP_FPU): Line-F FNOP MUST trap Line-F (vec 11)!
+    sb.add_group("guard.no_fpu", 0, CAP_FPU, 0, [
+        _case("thk_g_fnop", "guard.no_fpu.fnop", "m68k.behav.gen_guard",
+              _enc("fnop"), exp0=11, exp_trap=OG_TRAP_ILLEGAL),
     ])
 
     cov = load_coverage("m68k")

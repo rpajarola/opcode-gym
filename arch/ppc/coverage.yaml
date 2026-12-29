@@ -307,3 +307,12 @@ items:
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []
+
+  ppc.behav.gen_guard:
+    kind: behavior
+    variants: [power1, power2, ppc601, ppc603, ppc604, ppc750, mpc7400]
+    mode: user
+    spec: "pem & mpc601um (Cross-generation boundaries: POWER abs/clcs/MQ/RTCU trap on PPC750/G4; mftb traps on 601/POWER; lwsync/dcbt hint NOPs never trap)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [guard.no_power, guard.no_ppc_tb, guard.ppc_hints]
+    verified_hw: []

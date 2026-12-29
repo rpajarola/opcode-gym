@@ -1107,6 +1107,41 @@ def build_mips_suite(big_endian: bool = True, seed: int = 0x30004400) -> tuple[s
               0x0000000e, exp0=10, exp_trap=OG_TRAP_ILLEGAL),
     ])
 
+    # 10e. Cross-generation guards: MIPS II/III opcodes MUST trap RI (exc 10) on earlier ISAs;
+    # SYNC (0x0000000f) traps RI on MIPS I and executes cleanly as a barrier on MIPS II+.
+    out_lo_off = 28 if big_endian else 24
+    out_hi_off = 24 if big_endian else 28
+    sb.add_thunk("thk_g_sync", [
+        "\t.long\t0x0000000f",          # SYNC (MIPS II+; RI on MIPS I)
+        "\taddiu\t$t0, $zero, 0x5a",
+        f"\tsw\t$zero, {out_hi_off}($a0)",
+        f"\tsw\t$t0, {out_lo_off}($a0)",
+        "\tjr\t$ra", "\tnop",
+    ])
+    sb.add_thunk("thk_g_teq",  ["\t.long\t0x00000034", "\tjr\t$ra", "\tnop"])   # TEQ $zero, $zero (MIPS II+)
+    sb.add_thunk("thk_g_ll",   ["\t.long\t0xc0820000", "\tjr\t$ra", "\tnop"])   # LL $v0, 0($a0) (MIPS II+)
+    sb.add_thunk("thk_g_dadd", ["\t.long\t0x0000102c", "\tjr\t$ra", "\tnop"])   # DADD $v0, $zero, $zero (MIPS III+)
+    sb.add_thunk("thk_g_dsll", ["\t.long\t0x00001078", "\tjr\t$ra", "\tnop"])   # DSLL $v0, $zero, 1 (MIPS III+)
+
+    sb.add_group("guard.no_mips2", CAP_MIPS_BASE | CAP_MIPS_TRAPS, CAP_MIPS_II, 0, [
+        _case("thk_g_sync", "guard.no_mips2.sync_ri", "mips.behav.gen_guard",
+              0x0000000f, exp0=10, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_teq", "guard.no_mips2.teq_ri", "mips.behav.gen_guard",
+              0x00000034, exp0=10, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_ll", "guard.no_mips2.ll_ri", "mips.behav.gen_guard",
+              0xc0820000, exp0=10, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    sb.add_group("guard.no_mips3", CAP_MIPS_BASE | CAP_MIPS_TRAPS, CAP_MIPS_III, 0, [
+        _case("thk_g_dadd", "guard.no_mips3.dadd_ri", "mips.behav.gen_guard",
+              0x0000102c, exp0=10, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_dsll", "guard.no_mips3.dsll_ri", "mips.behav.gen_guard",
+              0x00001078, exp0=10, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    sb.add_group("guard.mips2_sync", CAP_MIPS_BASE | CAP_MIPS_II, 0, 0, [
+        _case("thk_g_sync", "guard.mips2_sync.nop_ok", "mips.behav.gen_guard",
+              0x0000000f, exp0=0x5a),
+    ])
+
     cov = load_coverage("mips")
     cov_counts = compute_counts(cov)
     asm = sb.emit_asm(cov_counts)

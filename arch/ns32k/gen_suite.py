@@ -1730,6 +1730,16 @@ def build_ns32k_suite() -> tuple[str, dict]:
     sb.add_group("cpu.ns32532", CAP_NS32K_BASE | CAP_NS32532 | CAP_NS32K_TRAPS | CAP_NS32K_PRIV,
                  0, 1, c532_cases)
 
+    # Cross-generation guards: NS32381 ops trap UND(10) on NS32081; NS32532 CINV traps UND(10) on NS32016/NS32032!
+    sb.add_group("guard.no_381", CAP_NS32K_BASE | CAP_NS32K_FPU | CAP_NS32K_TRAPS, CAP_NS32381, 0, [
+        _case("thk_logbl", "guard.no_381.logbl", "ns32k.behav.gen_guard",
+              _enc_op("logbl f2, f0"), in0=f64_bits(24.0), exp0=10, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    sb.add_group("guard.no_532", CAP_NS32K_BASE | CAP_NS32K_TRAPS | CAP_NS32K_PRIV, CAP_NS32532, 1, [
+        _case("thk_532_cinv", "guard.no_532.cinv", "ns32k.behav.gen_guard",
+              _enc_op("cinv [a,i,d], r0"), exp0=10, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+
     cov = load_coverage("ns32k")
     cov_counts = compute_counts(cov)
     asm = sb.emit_asm(cov_counts)

@@ -591,3 +591,12 @@ items:
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []
+
+  alpha.behav.gen_guard:
+    kind: behavior
+    variants: [ev4, ev5, ev6]
+    mode: user
+    spec: "srm & ev4/ev5/ev6 (Cross-generation boundaries: AMASK/IMPLVER/FETCH hint/NOPs never trap; BWX SEXTB/SEXTW and CIX CTPOP trap OPCDEC on EV4/EV5)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [guard.alpha_hints, guard.no_bwx, guard.no_cix]
+    verified_hw: []

@@ -191,3 +191,12 @@ items:
     coverage: { normal: tested, edge: tested, trap: tested }
     tests: [trap.user.exc, trap.v8.div0]
     verified_hw: []
+
+  sparc.behav.gen_guard:
+    kind: behavior
+    variants: [sparc_v7, sparc_v8, sparc_v9]
+    mode: user
+    spec: "v7/v8/v9 (Cross-generation boundaries: STBAR NOP on V7, V8/FSMULD/V9/VIS must trap on earlier CPUs, repurposed op3=0x2C SCAN/MOVcc traps on V7/V8)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [guard.stbar_nop, guard.no_v8, guard.no_fsmuld, guard.no_v9, guard.op2c_ill, guard.no_vis1]
+    verified_hw: []

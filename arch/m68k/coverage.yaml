@@ -182,3 +182,12 @@ items:
     coverage: { normal: tested, edge: tested, trap: tested }
     tests: [trap.user.illegal, trap.user.linea, trap.user.div0, trap.user.chk_trapv, trap.user.68020_traps, priv.m68k.addr_err]
     verified_hw: []
+
+  m68k.behav.gen_guard:
+    kind: behavior
+    variants: [mc68000, mc68010, mc68020, mc68030, mc68040, mc68060]
+    mode: user
+    spec: "prm Sec.1 & App.A (Cross-generation opcode boundaries: 68010/68020/68040/FPU instructions must trap on earlier CPUs; 68060 removed ops trap; odd-word access traps on 68000/010 and succeeds on 68020+)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [guard.no_68010, guard.no_68020, guard.no_68040, guard.68060_removed, guard.no_fpu, cpu.68020_ea_cas.unalign]
+    verified_hw: []

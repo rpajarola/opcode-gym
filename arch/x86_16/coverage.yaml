@@ -189,9 +189,9 @@ items:
     kind: behavior
     variants: [i8086, i8088, i80186, nec_v30, i80286]
     mode: user
-    spec: "ap485 & i80286 App.C (FLAGS[12:15], PUSH SP old vs new, shift CL mod 32, AAD imm8 Intel vs NEC, IDIV -32768/1 8086 vs 186/286)"
+    spec: "ap485 & i80286 App.C (FLAGS[12:15], PUSH SP old vs new, shift CL mod 32, AAD imm8 Intel vs NEC, IDIV -32768/1 8086 vs 186/286, repurposed 0x64 JE/UD & 0xD6 SALC/XLAT, ignored 8087 FSETPM, 186 #UD on 286 0x0F)"
     coverage: { normal: tested, edge: tested, trap: tested }
-    tests: [int.shift.mask32, int.bcd.aam_aad, ctl.flow.quirks, cpu.186.idiv]
+    tests: [int.shift.mask32, int.bcd.aam_aad, ctl.flow.quirks, cpu.186.idiv, guard.x86_8086, guard.x86_intel_d6, guard.x86_necv_d6, guard.x86_186_ud, guard.x86_no_286, guard.x86_8087_nop]
     verified_hw: []
 
   x86_16.behav.traps_rm:

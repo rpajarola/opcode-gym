@@ -224,3 +224,12 @@ items:
     coverage: { normal: tested, edge: tested, trap: tested }
     tests: [cpu.ns32532.ovf]
     verified_hw: []
+
+  ns32k.behav.gen_guard:
+    kind: behavior
+    variants: [ns32016, ns32032, ns32332, ns32532]
+    mode: priv
+    spec: "ismanual & databook (Cross-generation boundaries: NS32381 LOGBL traps UND=10 on NS32081; NS32532 CINV traps UND=10 on NS32016/NS32032)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [guard.no_381, guard.no_532]
+    verified_hw: []

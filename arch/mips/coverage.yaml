@@ -290,3 +290,12 @@ items:
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []
+
+  mips.behav.gen_guard:
+    kind: behavior
+    variants: [r2000, r3000, r4000, r4400, r4600]
+    mode: user
+    spec: "r3000/r4000 (Cross-generation opcode boundaries: MIPS II SYNC/TEQ/LL trap RI on MIPS I; MIPS III DADD/DSLL trap RI on 32-bit MIPS I/MIPS32; SYNC succeeds as barrier on MIPS II+)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [guard.no_mips2, guard.no_mips3, guard.mips2_sync]
+    verified_hw: []

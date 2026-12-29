@@ -2474,6 +2474,38 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
                            _encode_one("frsqrte f2, f1"), in0=0x7ff0000000000000, exp0=0x0000000000000000))
     sb.add_group("fp.opt_gfx", CAP_PPC_BASE | CAP_PPC_FPU | CAP_PPC_OPT_GFX, 0, 0, gfx_cases)
 
+    # Cross-generation guards:
+    # - POWER1/601-only instructions (abs, clcs, mfspr MQ, mfspr RTCU) MUST trap Program (0x700) on PPC750/G4
+    # - PowerPC Time Base (mftb) MUST trap Program (0x700) on PPC601/POWER1
+    # - PowerPC hint / ignored-L instructions (lwsync = sync 1, dcbt) MUST NOT trap on PowerPC
+    sb.add_thunk("thk_ppc_g_abs",   ["\t.long\t0x7c6302d0", "\tblr"])  # abs r3, r3 (POWER/601)
+    sb.add_thunk("thk_ppc_g_clcs",  ["\t.long\t0x7c6c0426", "\tblr"])  # clcs r3, r12 (POWER/601)
+    sb.add_thunk("thk_ppc_g_mfmq",  ["\t.long\t0x7c6002a6", "\tblr"])  # mfspr r3, 0 (MQ)
+    sb.add_thunk("thk_ppc_g_rtcu",  ["\t.long\t0x7c6402a6", "\tblr"])  # mfspr r3, 4 (RTCU)
+    sb.add_thunk("thk_ppc_g_mftb",  ["\t.long\t0x7c6c42e6", "\tblr"])  # mftb r3 (603+/750/G4)
+    sb.add_thunk("thk_ppc_g_hints", [
+        "\t.long\t0x7c000a2c",          # dcbt 0, r1 (cache prefetch hint; never traps)
+        "\t.long\t0x7c0009ec",          # dcbtst 0, r1 (cache store-prefetch hint; never traps)
+        "\t.long\t0x7c0006ac",          # eieio (architectural I/O barrier / NOP on in-order cores)
+        "\t.long\t0x7c0004ac",          # sync 0 (memory barrier; never traps)
+        "\tli\tr4, 0",
+        "\tli\tr5, 0x5a",
+        "\tstw\tr4, 24(r3)", "\tstw\tr5, 28(r3)",
+        "\tblr",
+    ])
+    sb.add_group("guard.no_power", CAP_PPC_BASE | CAP_PPC_ISA | CAP_PPC_TRAPS, CAP_POWER, 0, [
+        _case("thk_ppc_g_abs",  "guard.no_power.abs",  "ppc.behav.gen_guard", 0x7c6302d0, exp0=0x0700, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_ppc_g_clcs", "guard.no_power.clcs", "ppc.behav.gen_guard", 0x7c6c0426, exp0=0x0700, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_ppc_g_mfmq", "guard.no_power.mfmq", "ppc.behav.gen_guard", 0x7c6002a6, exp0=0x0700, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_ppc_g_rtcu", "guard.no_power.rtcu", "ppc.behav.gen_guard", 0x7c6402a6, exp0=0x0700, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    sb.add_group("guard.no_ppc_tb", CAP_PPC_BASE | CAP_PPC_TRAPS, CAP_PPC_TB, 0, [
+        _case("thk_ppc_g_mftb", "guard.no_ppc_tb.mftb", "ppc.behav.gen_guard", 0x7c6c42e6, exp0=0x0700, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    sb.add_group("guard.ppc_hints", CAP_PPC_BASE | CAP_PPC_ISA, 0, 0, [
+        _case("thk_ppc_g_hints", "guard.ppc_hints.lwsync_dcbt", "ppc.behav.gen_guard", 0x7c2004ac, exp0=0x5a),
+    ])
+
     cov = load_coverage("ppc")
     cov_counts = compute_counts(cov)
     asm = sb.emit_asm(cov_counts)

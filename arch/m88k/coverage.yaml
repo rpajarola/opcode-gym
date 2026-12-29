@@ -315,3 +315,12 @@ items:
     coverage: { normal: untested, edge: untested, trap: untested }
     tests: []
     verified_hw: []
+
+  m88k.behav.gen_guard:
+    kind: behavior
+    variants: [88100, 88110]
+    mode: user
+    spec: "mc88100/mc88110 (Cross-generation opcode boundaries: 88110 MULU.D/MULS trap Unimplemented Opcode vec 5 on MC88100)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [guard.no_88110]
+    verified_hw: []

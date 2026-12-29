@@ -1992,6 +1992,73 @@ def build_x86_16_suite() -> tuple[str, dict]:
     sb.add_group("cpu.286_pm", CAP_X86_8086 | CAP_X86_286 | CAP_X86_286_PM | CAP_X86_TRAPS,
                  0, 1, pm_cases)
 
+    # =========================================================================
+    # 13. guard.* — Cross-Generation Repurposed, Ignored, and Must-Trap Checks
+    # =========================================================================
+    # 13a. Repurposed 0x64: 8086/8088 hardware alias of JE (0x74) vs 80186/80286 #UD (INT 6)
+    sb.add_thunk("thk_g_op64_8086", _pro() + [
+        "\txor\tax, ax",                 # ZF = 1
+        "\t.byte\t0x64, 0x02",          # 8086/8088: JE +2 (skips 2-byte mov al, 0x11)
+        "\t.byte\t0xb0, 0x11",          # mov al, 0x11
+        "\tor\tal, 0x22",               # 0x22 if jumped, 0x33 if not
+        "\txor\tdx, dx",
+    ] + _ret_u32("ax", "dx") + _epi())
+    sb.add_thunk("thk_g_op64_ud", _pro() + [
+        "\t.byte\t0x64, 0x00",          # 0x64 invalid on 80186/80286 (FS: added in 386) -> #UD (INT 6); disp=0 safe if mis-aliased to JE
+    ] + _epi())
+
+    # 13b. Repurposed 0xD6: Intel 8086/186/286 SALC (AL=-CF=0xFF) vs NEC V20/V30 XLAT alias (AL=[BX]=0x5A)
+    sb.add_thunk("thk_g_opd6", _pro() + [
+        "\tmov\tbx, [di + 40]",         # scratch
+        "\tmov\tbyte ptr [bx], 0x5a",
+        "\txor\tax, ax",
+        "\tstc",                        # CF = 1
+        "\t.byte\t0xd6",
+        "\txor\tah, ah",
+        "\txor\tdx, dx",
+    ] + _ret_u32("ax", "dx") + _epi())
+
+    # 13c. Must-trap 80286 instructions (0x0F escape) on 80186
+    sb.add_thunk("thk_g_286_smsw", _pro() + ["\t.byte\t0x0f, 0x01, 0xe0"] + _epi())
+    sb.add_thunk("thk_g_286_sldt", _pro() + ["\t.byte\t0x0f, 0x00, 0xc0"] + _epi())
+
+    # 13d. Ignored / NOP 80287 opcode on 8087: FSETPM (0xDB 0xE4) silently ignored without trapping!
+    sb.add_thunk("thk_g_8087_fsetpm", _pro() + [
+        "\tmov\tbx, [di + 40]",
+        "\tfninit",
+        "\t.byte\t0xdb, 0xe4",          # FSETPM: ignored NOP on 8087
+        "\tfnstcw\tword ptr [bx]",
+        "\tmov\tax, [bx]",
+        "\txor\tdx, dx",
+    ] + _ret_u32("ax", "dx") + _epi())
+
+    sb.add_group("guard.x86_8086", CAP_X86_8086, CAP_X86_186, 0, [
+        _case("thk_g_op64_8086", "guard.x86_8086.op64_je_alias", "x86_16.behav.gen_quirks",
+              0x6402, exp0=0x0022),
+    ])
+    sb.add_group("guard.x86_intel_d6", CAP_X86_8086, CAP_X86_NECV, 0, [
+        _case("thk_g_opd6", "guard.x86_intel_d6.salc", "x86_16.behav.gen_quirks",
+              0xd6, exp0=0x00ff),
+    ])
+    sb.add_group("guard.x86_necv_d6", CAP_X86_8086 | CAP_X86_NECV, 0, 0, [
+        _case("thk_g_opd6", "guard.x86_necv_d6.xlat_alias", "x86_16.behav.gen_quirks",
+              0xd6, exp0=0x005a),
+    ])
+    sb.add_group("guard.x86_186_ud", CAP_X86_8086 | CAP_X86_186 | CAP_X86_TRAPS, CAP_X86_NECV, 0, [
+        _case("thk_g_op64_ud", "guard.x86_186_ud.op64_ud", "x86_16.behav.gen_quirks",
+              0x6490, exp0=6, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    sb.add_group("guard.x86_no_286", CAP_X86_8086 | CAP_X86_186 | CAP_X86_TRAPS, CAP_X86_286 | CAP_X86_NECV, 0, [
+        _case("thk_g_286_smsw", "guard.x86_no_286.smsw_ud", "x86_16.behav.gen_quirks",
+              0x0f01e0, exp0=6, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_g_286_sldt", "guard.x86_no_286.sldt_ud", "x86_16.behav.gen_quirks",
+              0x0f00c0, exp0=6, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+    sb.add_group("guard.x86_8087_nop", CAP_X86_8086 | CAP_X86_FPU, CAP_X86_287, 0, [
+        _case("thk_g_8087_fsetpm", "guard.x86_8087_nop.fsetpm_ignored", "x86_16.behav.gen_quirks",
+              0xdbe4, exp0=0x037f),
+    ])
+
     cov = load_coverage("x86_16")
     cov_counts = compute_counts(cov)
     asm = sb.emit_asm(cov_counts)

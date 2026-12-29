@@ -123,13 +123,20 @@ def run_m88k(gxemul: str, check_known: bool) -> int:
     if not os.path.exists(gxemul):
         print(f"(gxemul not found at {gxemul}, skipping)")
         return 0
-    for label, extra_args, elf, required in [
-        ("gxemul testm88k (MC88100 + traps)", ["-E", "testm88k", "-C", "88100"], "opcode-gym-m88k-gxemul.elf", True),
-        ("gxemul mvme187 (MVME BUG + traps)", ["-E", "mvme88k", "-e", "mvme187"], "opcode-gym-m88k-mvme.elf", True),
-        ("gxemul testm88k (MC88110 + traps)", ["-E", "testm88k", "-C", "88110"], "opcode-gym-m88k-gxemul.elf", True),
+    # Known genuine gxemul MC88100 leak: MULU.D and MULS (MC88110-only) execute on 88100 instead of trapping vec 5
+    gx_88100_known = {"guard.no_88110.mulu_d", "guard.no_88110.muls"}
+    for label, extra_args, elf, known, req_c, forb_c in [
+        ("gxemul testm88k (MC88100 + traps)", ["-E", "testm88k", "-C", "88100"], "opcode-gym-m88k-gxemul.elf", gx_88100_known, 0x83, 0x04),
+        ("gxemul mvme187 (MVME BUG + traps)", ["-E", "mvme88k", "-e", "mvme187"], "opcode-gym-m88k-mvme.elf", gx_88100_known, 0x83, 0x04),
+        ("gxemul testm88k (MC88110 + traps)", ["-E", "testm88k", "-C", "88110"], "opcode-gym-m88k-gxemul.elf", set(), 0x87, 0x00),
     ]:
-        ok, _ = run_cmd(label, [gxemul, "-q"] + extra_args + [os.path.join(bdir, elf)])
-        if required and not ok:
+        ok, out = run_cmd(label, [gxemul, "-q"] + extra_args + [os.path.join(bdir, elf)])
+        if not _check_target_caps(out, req_caps=req_c, forbid_caps=forb_c, check_strict=check_known):
+            failures += 1
+        if check_known:
+            if not ok:
+                failures += 1
+        elif _unexpected_fails(out, known):
             failures += 1
     return failures
 
@@ -192,6 +199,45 @@ def _ensure_prep_jump_rom(bdir: str) -> str:
     with open(rom_path, "wb") as f:
         f.write(rom)
     return rom_path
+
+
+def _parse_target_caps(out: str) -> tuple[str, int | None]:
+    for line in out.splitlines():
+        if line.startswith("@TARGET "):
+            cpu = ""
+            caps = None
+            for tok in line.split():
+                if tok.startswith("cpu="):
+                    cpu = tok[4:]
+                elif tok.startswith("caps="):
+                    caps = int(tok[5:], 0)
+            return cpu, caps
+    return "", None
+
+
+def _check_target_caps(
+    out: str,
+    req_caps: int = 0,
+    forbid_caps: int = 0,
+    known_leak_caps: int = 0,
+    known_missing_caps: int = 0,
+    check_strict: bool = False,
+) -> bool:
+    """Verify @TARGET caps match the launched CPU model (catches leaked future-gen instructions!)."""
+    cpu, caps = _parse_target_caps(out)
+    if caps is None:
+        return True
+    leaked = caps & forbid_caps
+    missing = req_caps & ~caps
+    if leaked:
+        tag = "known leak" if (leaked & ~known_leak_caps) == 0 else "UNEXPECTED LEAK"
+        print(f"  [CAPS {tag}] cpu={cpu} caps=0x{caps:x} leaked forbidden bits=0x{leaked:x}")
+    if missing:
+        tag = "known gap" if (missing & ~known_missing_caps) == 0 else "UNEXPECTED MISSING"
+        print(f"  [CAPS {tag}] cpu={cpu} caps=0x{caps:x} missing expected bits=0x{missing:x}")
+    if check_strict:
+        return leaked == 0 and missing == 0
+    return (leaked & ~known_leak_caps) == 0 and (missing & ~known_missing_caps) == 0
 
 
 def _unexpected_fails(out: str, known_ids: set[str]) -> list[str]:
@@ -614,18 +660,30 @@ def run_x86_16(mame_bin: str, check_strict: bool) -> int:
         "fp.8087.cmp_ctl.ic_proj_quirk",
         "fp.8087.env_exc.fnsave_frstor",
     }
-    mame_186_known = mame_x86_common | {"cpu.186.enter_leave.nested", "cpu.186.bound.neg"}
-    mame_v30_known = mame_186_known | {"int.alu.inc_dec_neg.neg_min", "int.bcd.aaa_aas.aas_afin"}
+    mame_186_known = mame_x86_common | {
+        "cpu.186.enter_leave.nested",
+        "cpu.186.bound.neg",
+        "guard.x86_186_ud.op64_ud",  # MAME i186/i286 fails to raise #UD (INT 6) on 0x64 (FS: only added in 386)
+    }
+    mame_v30_known = mame_x86_common | {
+        "cpu.186.enter_leave.nested",
+        "cpu.186.bound.neg",
+        "int.alu.inc_dec_neg.neg_min",
+        "int.bcd.aaa_aas.aas_afin",
+        "guard.x86_necv_d6.xlat_alias",  # MAME nec core runs 0xD6 as Intel SALC (0xFF) instead of NEC XLAT
+    }
     mame_286_known = mame_186_known | {"cpu.286_rm.limits_de.gp_ffff"}
     failures = 0
-    for label, driver, bhint, known in [
-        ("mame ibm5150 (Intel 8088 + traps)",           "ibm5150",   1, mame_8086_known),
-        ("mame m24 (Intel 8086 + 8087 FPU + traps)",    "m24",       2, mame_8087_known),
-        ("mame clxvme186 (Intel 80186 + traps)",        "clxvme186", 3, mame_186_known),
-        ("mame comdesk (NEC V30 + traps)",              "comdesk",   4, mame_v30_known),
-        ("mame at (Intel 80286 Real + Protected Mode)", "at",        5, mame_286_known),
+    for label, driver, bhint, known, req_c, forb_c in [
+        ("mame ibm5150 (Intel 8088 + traps)",           "ibm5150",   1, mame_8086_known, 0x81, 0x7e),
+        ("mame m24 (Intel 8086 + 8087 FPU + traps)",    "m24",       2, mame_8087_known, 0xa1, 0x5e),
+        ("mame clxvme186 (Intel 80186 + traps)",        "clxvme186", 3, mame_186_known,  0x83, 0x7c),
+        ("mame comdesk (NEC V30 + traps)",              "comdesk",   4, mame_v30_known,  0x87, 0x78),
+        ("mame at (Intel 80286 Real + Protected Mode)", "at",        5, mame_286_known,  0x9b, 0x64),
     ]:
         ok, out = _run_mame_x86_16(mame_bin, label, driver, bin_path, bhint)
+        if not _check_target_caps(out, req_caps=req_c, forbid_caps=forb_c, check_strict=check_strict):
+            failures += 1
         if check_strict:
             if not ok:
                 failures += 1
@@ -714,20 +772,25 @@ def run_sparc(mame_bin: str, check_strict: bool) -> int:
 
     # Known genuine QEMU 8.2.2 SPARC bugs (verified via -d in_asm,cpu & Oracle SPARC manual):
     # - qemu-sparc (32-bit V8): SDIVcc with negative divisor returns 0 (Z=1) instead of 0x7fffffff (V=1)
+    # - qemu-sparc (32-bit V7/V8): repurposed op3=0x2C (SPARClite SCAN / V9 MOVcc) does not trap illegal_instruction;
+    #   128-bit Quad FPU (CAP_SPARC_FPU_QUAD=0x1000) also leaks on V7/MicroSPARC/SuperSPARC
     # - qemu-sparc32plus (64-bit V9): SDIVcc on negative dividend (-7/3) saturates to 0x7fffffff (V=1)
     # - qemu-sparc32plus/sparc64 VIS 2: BSHUFFLE reverses the 8 destination bytes; EDGE8N(2,5) omits right-mask AND
-    qemu_sparc32_known = {"cpu.v8.div_sat.sdiv_ovf_pos"}
+    qemu_sparc32_v7_known = {"guard.op2c_ill.0"}
+    qemu_sparc32_known = {"cpu.v8.div_sat.sdiv_ovf_pos", "guard.op2c_ill.0"}
     qemu_sparc32p_known = {"cpu.v8.div_sat.sdiv_neg", "cpu.vis2.bshuffle.0", "cpu.vis2.edge8n.0"}
 
     qemu_sparc = shutil.which("qemu-sparc") or ""
     if qemu_sparc and os.path.exists(elf_path):
-        for label, cpu_arg, known in [
-            ("qemu-sparc (SPARC V7: MicroSPARC -mul,-div,-fsmuld)", "TI MicroSparc I,-mul,-div,-fsmuld", set()),
-            ("qemu-sparc (SPARC V8: TI MicroSPARC I, no FSMULD)",   "TI MicroSparc I", qemu_sparc32_known),
-            ("qemu-sparc (SPARC V8: TI SuperSPARC II)",             "TI SuperSparc II", qemu_sparc32_known),
-            ("qemu-sparc (SPARC V8e: LEON3 + CASA + Quad FPU)",     "LEON3", qemu_sparc32_known),
+        for label, cpu_arg, known, req_c, forb_c, k_leak in [
+            ("qemu-sparc (SPARC V7: MicroSPARC -mul,-div,-fsmuld)", "TI MicroSparc I,-mul,-div,-fsmuld", qemu_sparc32_v7_known, 0x0053, 0x1fac, 0x1000),
+            ("qemu-sparc (SPARC V8: TI MicroSPARC I, no FSMULD)",   "TI MicroSparc I", qemu_sparc32_known, 0x0057, 0x1fa8, 0x1000),
+            ("qemu-sparc (SPARC V8: TI SuperSPARC II)",             "TI SuperSPARC II".replace("SuperSPARC", "SuperSparc"), qemu_sparc32_known, 0x005f, 0x1fa0, 0x1000),
+            ("qemu-sparc (SPARC V8e: LEON3 + CASA + Quad FPU)",     "LEON3", qemu_sparc32_known, 0x125f, 0x0d20, 0x0000),
         ]:
             ok, out = run_cmd(label, [qemu_sparc, "-cpu", cpu_arg, elf_path], timeout=30)
+            if not _check_target_caps(out, req_caps=req_c, forbid_caps=forb_c, known_leak_caps=k_leak, check_strict=check_strict):
+                failures += 1
             if check_strict:
                 if not ok:
                     failures += 1
@@ -741,6 +804,8 @@ def run_sparc(mame_bin: str, check_strict: bool) -> int:
             [qemu_sparc32p, "-cpu", "Sun UltraSparc III,+float128", elf_path],
             timeout=30,
         )
+        if not _check_target_caps(out, req_caps=0x1c7f, forbid_caps=0x0300, check_strict=check_strict):
+            failures += 1
         if check_strict:
             if not ok:
                 failures += 1
@@ -751,13 +816,17 @@ def run_sparc(mame_bin: str, check_strict: bool) -> int:
     # - ctl.flow.bicc_all.ovf: BLE/BG ignore V=1 when N=0, Z=0 (0x80000000 - 1)
     # - fp.v7.cmp_fbfcc.unord: FCMPd(NaN, 1.0) sets fcc=2 (gt) instead of fcc=3 (unordered)
     # - fp.v7.fsr_aexc.nv: FDIVs(0.0, 0.0) sets FSR.aexc.DZ (0x040) instead of NV (0x200)
+    # - guard.no_fsmuld.0: MAME sparcv7 fails to raise fp_exception (unimplemented_FPop) on V8 FSMULD
     mame_sparcv7_known = {
         "ctl.flow.bicc_all.ovf",
         "fp.v7.cmp_fbfcc.unord",
         "fp.v7.fsr_aexc.nv",
+        "guard.no_fsmuld.0",
     }
     if mame_bin and os.path.exists(mame_bin) and os.path.exists(rom_path):
         ok, out = _run_mame_sparc(mame_bin, "mame sun4_60 (SPARCstation 1 V7 Supervisor)", "sun4_60", rom_path)
+        if not _check_target_caps(out, req_caps=0x00d3, forbid_caps=0x1f2c, check_strict=check_strict):
+            failures += 1
         if check_strict:
             if not ok:
                 failures += 1
@@ -944,43 +1013,57 @@ def run_m68k(mame_bin: str, check_strict: bool) -> int:
     failures = 0
 
     # Known genuine QEMU 8.2.2 target/m68k bugs (verified via -d in_asm,op & M68000PRM):
-    # - cpu.68020_alu.pack_unpk.0: PACK/UNPK misdecoded as 2-byte OR.W/OR.L ("Disassembler disagrees with translator")
-    # - cpu.68020_full.cas2_cmp2.cmp2 & trap.user.68020_traps.chk2: CMP2/CHK2 unimplemented (raise SIGILL)
+    # - m68000: leaks 68010 MOVE CCR, 68020 EXTB.L, and misdecodes PACK as OR.W
+    # - m68010: leaks 68020 EXTB.L and misdecodes PACK as OR.W
+    # - m68020/030/040: PACK/UNPK misdecoded as 2-byte OR.W/OR.L; CMP2/CHK2 unimplemented (raise SIGILL)
+    # - m68060: PACK/UNPK misdecoded; CAS2 fails to trap unimplemented; MOVE16 missing (CAP_68040=0x08)
+    qemu_000_known = {"guard.no_68010.move_ccr", "guard.no_68010.extb_l", "guard.no_68010.pack"}
+    qemu_010_known = {"guard.no_68020.extb_l", "guard.no_68020.pack"}
     qemu_020_known = {
         "cpu.68020_alu.pack_unpk.0",
         "cpu.68020_full.cas2_cmp2.cmp2",
         "trap.user.68020_traps.chk2",
     }
-    qemu_060_known = {"cpu.68020_alu.pack_unpk.0"}
+    qemu_060_known = {"cpu.68020_alu.pack_unpk.0", "guard.68060_removed.cas2"}
 
     qemu_m68k = shutil.which("qemu-m68k") or ""
     if qemu_m68k and os.path.exists(elf_path):
-        for label, cpu_arg, known in [
-            ("qemu-m68k (MC68000 Linux user-mode)",                "m68000", set()),
-            ("qemu-m68k (MC68010 Linux user-mode)",                "m68010", set()),
-            ("qemu-m68k (MC68020 + 68881 FPU Linux user-mode)",    "m68020", qemu_020_known),
-            ("qemu-m68k (MC68030 + 68882 FPU Linux user-mode)",    "m68030", qemu_020_known),
-            ("qemu-m68k (MC68040 + FPU Linux user-mode)",          "m68040", qemu_020_known),
-            ("qemu-m68k (MC68060 + FPU Linux user-mode)",          "m68060", qemu_060_known),
+        for label, cpu_arg, known, req_c, forb_c, k_leak, k_miss in [
+            ("qemu-m68k (MC68000 Linux user-mode)",                "m68000", qemu_000_known, 0x00, 0xff, 0x00, 0x00),
+            ("qemu-m68k (MC68010 Linux user-mode)",                "m68010", qemu_010_known, 0x01, 0xfe, 0x00, 0x00),
+            ("qemu-m68k (MC68020 + 68881 FPU Linux user-mode)",    "m68020", qemu_020_known, 0x67, 0x98, 0x80, 0x00),
+            ("qemu-m68k (MC68030 + 68882 FPU Linux user-mode)",    "m68030", qemu_020_known, 0x67, 0x98, 0x80, 0x00),
+            ("qemu-m68k (MC68040 + FPU Linux user-mode)",          "m68040", qemu_020_known, 0xaf, 0x10, 0x00, 0x00),
+            ("qemu-m68k (MC68060 + FPU Linux user-mode)",          "m68060", qemu_060_known, 0xbb, 0x04, 0x00, 0x08),
         ]:
             ok, out = run_cmd(label, [qemu_m68k, "-cpu", cpu_arg, elf_path], timeout=30)
+            if not _check_target_caps(
+                out, req_caps=req_c, forbid_caps=forb_c,
+                known_leak_caps=k_leak, known_missing_caps=k_miss, check_strict=check_strict
+            ):
+                failures += 1
             if check_strict:
                 if not ok:
                     failures += 1
             elif _unexpected_fails(out, known):
                 failures += 1
 
-    # Known genuine MAME v0.264 Musashi m68030/m68040 bug (passes on MAME's new 68000 core):
-    # - priv.m68k.sr_usp.divs_min_m1: DIVS.W 0x80000000 / -1 zeroes Dn and clears V instead of
-    #   leaving Dn=0x80000000 unchanged with V=1.
+    # Known genuine MAME v0.264 Musashi m68030/m68040 bugs (both pass on MAME's new 68000 core):
+    # - priv.m68k.sr_usp.divs_min_m1: DIVS.W 0x80000000 / -1 zeroes Dn and clears V instead of preserving Dn with V=1
+    # - mame next (MC68030): leaks 68040 MOVE16 (CAP_68040 = 0x08)
     mame_musashi_known = {"priv.m68k.sr_usp.divs_min_m1"}
     if mame_bin and os.path.exists(mame_bin) and os.path.exists(bin_path):
-        for label, driver, load_addr, bhint, known in [
-            ("mame 68ksbc (MC68000 Supervisor + traps)",           "68ksbc",  0x00010000, 1, set()),
-            ("mame next (MC68030 + 68882 FPU Supervisor + traps)", "next",    0x04000000, 3, mame_musashi_known),
-            ("mame mvme162 (MC68040 + FPU Supervisor + traps)",    "mvme162", 0x00010000, 4, mame_musashi_known),
+        for label, driver, load_addr, bhint, known, req_c, forb_c, k_leak in [
+            ("mame 68ksbc (MC68000 Supervisor + traps)",           "68ksbc",  0x00010000, 1, set(),              0x100, 0x0ff, 0x00),
+            ("mame next (MC68030 + 68882 FPU Supervisor + traps)", "next",    0x04000000, 3, mame_musashi_known, 0x167, 0x098, 0x08),
+            ("mame mvme162 (MC68040 + FPU Supervisor + traps)",    "mvme162", 0x00010000, 4, mame_musashi_known, 0x12f, 0x010, 0x00),
         ]:
             ok, out = _run_mame_m68k(mame_bin, label, driver, bin_path, meta_path, load_addr, bhint)
+            if not _check_target_caps(
+                out, req_caps=req_c, forbid_caps=forb_c,
+                known_leak_caps=k_leak, check_strict=check_strict
+            ):
+                failures += 1
             if check_strict:
                 if not ok:
                     failures += 1

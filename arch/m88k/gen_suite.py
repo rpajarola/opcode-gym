@@ -1498,6 +1498,14 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
                             0xfc000000, exp0=5, exp_trap=OG_TRAP_ILLEGAL))
     sb.add_group("trap.core", CAP_M88K_BASE | CAP_M88K_FPU | CAP_M88K_TRAPS, 0, 0, trap_cases)
 
+    # Cross-generation guard: MC88110-only instructions MUST trap Unimplemented Opcode (vec 5) on MC88100!
+    sb.add_group("guard.no_88110", CAP_M88K_BASE | CAP_M88K_TRAPS, CAP_M88K_88110, 0, [
+        _case("thk_88110_mulu_d", "guard.no_88110.mulu_d", "m88k.behav.gen_guard",
+              _encode_one("mulu.d r6, r3, r4"), in0=3, in1=4, exp0=5, exp_trap=OG_TRAP_ILLEGAL),
+        _case("thk_88110_muls", "guard.no_88110.muls", "m88k.behav.gen_guard",
+              _encode_one("muls r5, r3, r4"), in0=3, in1=4, exp0=5, exp_trap=OG_TRAP_ILLEGAL),
+    ])
+
     cov = load_coverage("m88k")
     cov_counts = compute_counts(cov)
     asm = sb.emit_asm(cov_counts)
