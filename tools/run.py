@@ -1087,9 +1087,167 @@ def run_m68k(mame_bin: str, check_strict: bool) -> int:
     return failures
 
 
+def _run_mame_i860(
+    mame_bin: str,
+    label: str,
+    bin_path: str,
+    timeout: int = 35,
+) -> tuple[bool, str]:
+    """Run opcode-gym-i860-mame.bin on MAME shadfgtr (:vid_0 Intel i860XR @ 20 MHz)."""
+    img_bytes = open(bin_path, "rb").read()
+    base = 0xfffc0000
+    td = tempfile.mkdtemp(prefix="og-mame-i860-")
+    rdir = os.path.join(td, "shadfgtr")
+    os.makedirs(rdir)
+    out_path = os.path.join(td, "con.out")
+    lua_path = os.path.join(td, "run.lua")
+    try:
+        roms = [
+            ("shadfgtr.b49", 524288), ("shadfgtr.b51", 524288),
+            ("shadfgtr.b42", 131072), ("shadfgtr.b33", 131072),
+            ("shadfgtr.b41", 524288), ("shadfgtr.b37", 524288),
+            ("shadfgtr.b53", 2048),
+            ("shadfgtr.u55", 524288), ("shadfgtr.u57", 524288),
+            ("shadfgtr.u54", 524288), ("shadfgtr.u56", 524288),
+            ("shadfgtr.u51", 497),
+        ]
+        for name, sz in roms:
+            buf = bytearray(sz)
+            if name == "shadfgtr.b49":
+                # 68k idle stub: SP=0x00208000, PC=0x00000010, @0x10: bra.s . (0x60fe)
+                buf[0:4] = bytes([0x00, 0x80, 0x00, 0x00])
+                buf[8] = 0x60
+            elif name == "shadfgtr.b51":
+                buf[0:4] = bytes([0x20, 0x00, 0x00, 0x10])
+                buf[8] = 0xfe
+            with open(os.path.join(rdir, name), "wb") as f:
+                f.write(buf)
+
+        img_file = os.path.join(td, "i860.bin")
+        with open(img_file, "wb") as f:
+            f.write(img_bytes)
+
+        lua = f"""
+local loaded = false
+local exited = false
+local frames = 0
+local BASE = 0x{base:08x}
+emu.register_frame_done(function()
+    if exited then return end
+    frames = frames + 1
+    local cpu = manager.machine.devices[":vid_0"]
+    local mem = cpu.spaces["program"]
+    local m68k = manager.machine.devices[":maincpu"].spaces["program"]
+    if not loaded then
+        loaded = true
+        -- Zero 256 KiB RAM (0xfffc0000..0xffffffff)
+        for off = 0, 0x3fffc, 4 do
+            mem:write_u32(BASE + off, 0)
+        end
+        -- Load i860 image at 0xfffc0000
+        local f = assert(io.open({img_file!r}, "rb"))
+        local data = f:read("*all")
+        f:close()
+        local n = #data
+        local i = 1
+        while i + 3 <= n do
+            local b0, b1, b2, b3 = data:byte(i, i + 3)
+            local w = b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+            mem:write_u32(BASE + (i - 1), w)
+            i = i + 4
+        end
+        -- Initial reset vector at 0xffffff00 -> jump to 0xfffc0000
+        mem:write_u32(0xffffff00, 0xec1ffffc) -- orh 0xfffc, r0, r31
+        mem:write_u32(0xffffff04, 0x4000f800) -- bri r31
+        mem:write_u32(0xffffff08, 0xa0000000) -- nop
+        -- Release vid_0 from BUS_HOLD and RESET
+        m68k:write_u16(0x4c0000, 0)
+        return
+    end
+    local done = mem:read_u32(BASE + 0x08)
+    if done ~= 0 or frames >= 600 then
+        exited = true
+        local clen = mem:read_u32(BASE + 0x0c)
+        local cptr = mem:read_u32(BASE + 0x10)
+        local chars = {{}}
+        if clen > 16384 then clen = 16384 end
+        for j = 0, clen - 1 do
+            chars[j + 1] = string.char(mem:read_u8(cptr + j))
+        end
+        local of = assert(io.open({out_path!r}, "wb"))
+        of:write(table.concat(chars))
+        if done == 0 then
+            of:write(string.format("\\n[TIMEOUT frames=%d PC=0x%08x PSR=0x%08x FIR=0x%08x]\\n",
+                frames, cpu.state["PC"].value, cpu.state["PSR"].value, cpu.state["FIR"].value))
+        elseif done == 99 then
+            of:write(string.format("\\n[FATAL TRAP PC=0x%08x PSR=0x%08x FIR=0x%08x]\\n",
+                cpu.state["PC"].value, cpu.state["PSR"].value, cpu.state["FIR"].value))
+        end
+        of:close()
+        manager.machine:exit()
+    end
+end)
+"""
+        with open(lua_path, "w", encoding="utf-8") as f:
+            f.write(lua)
+
+        cmd = [
+            mame_bin, "shadfgtr", "-rompath", td,
+            "-video", "none", "-sound", "none", "-nothrottle",
+            "-skip_gameinfo", "-seconds_to_run", str(timeout),
+            "-autoboot_script", lua_path,
+        ]
+        print(f"\n=== {label} ===")
+        print("$ " + " ".join(cmd))
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout + 10)
+        except subprocess.TimeoutExpired:
+            print("  TIMEOUT")
+        out = open(out_path, "r", encoding="latin-1", errors="replace").read() if os.path.exists(out_path) else ""
+        return _print_interesting(out), out
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
+
+def run_i860(mame_bin: str, check_strict: bool) -> int:
+    bdir = os.path.join(REPO_ROOT, "build", "i860")
+    bin_path = os.path.join(bdir, "opcode-gym-i860-mame.bin")
+    failures = 0
+    if not (mame_bin and os.path.exists(mame_bin) and os.path.exists(bin_path)):
+        print("(mame or i860 binary not found, skipping)")
+        return 0
+    # Known genuine MAME v0.264 Intel i860XR CPU bugs (verified in i860dec.hxx vs PRM May 1991):
+    # - int.alu.adds.{3,4,5,6,8}: insn_adds inverts overflow check (sa != sb instead of sa == sb)
+    #   and computes CC via `(int32_t)src2 < -(int32_t)src1` (overflows on 0x80000000 / 0x7fffffff+1)
+    # - fp.scalar.fmlow.0: insn_fmlow multiplies raw IEEE-754 bit patterns instead of 53-bit mantissas
+    # - fp.scalar.fix_rm.{0..4}: fp_decode_tbl[0x32] ([p]fix) is nullptr ("FIXME: nyi")
+    # - behav.big_endian.epsr_be.0: EPSR.BE=1 big-endian data mode is never applied to loads/stores
+    # - trap.core.intovr_trap.0: core_esc_decode_tbl[8] is indexed with `insn & 0x3` instead of `& 0x7`,
+    #   making slot 4 (insn_intovr) unreachable
+    # - trap.core.fp_trap.0: SET_PSR_FT(1) is disabled behind `if (0 /* GET_FSR_FTE() */)`
+    mame_i860_known = {
+        "int.alu.adds.3", "int.alu.adds.4", "int.alu.adds.5", "int.alu.adds.6", "int.alu.adds.8",
+        "fp.scalar.fmlow.0",
+        "fp.scalar.fix_rm.0", "fp.scalar.fix_rm.1", "fp.scalar.fix_rm.2",
+        "fp.scalar.fix_rm.3", "fp.scalar.fix_rm.4",
+        "behav.big_endian.epsr_be.0",
+        "trap.core.intovr_trap.0",
+        "trap.core.fp_trap.0",
+    }
+    ok, out = _run_mame_i860(mame_bin, "mame shadfgtr (Intel i860XR @ 20 MHz + traps)", bin_path)
+    if not _check_target_caps(out, req_caps=0x8f, forbid_caps=0x10, check_strict=check_strict):
+        failures += 1
+    if check_strict:
+        if not ok:
+            failures += 1
+    elif _unexpected_fails(out, mame_i860_known):
+        failures += 1
+    return failures
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("arch", choices=["alpha", "m68k", "m88k", "mips", "mipsel", "ns32k", "ppc", "sparc", "sparc64", "x86_16", "all"])
+    ap.add_argument("arch", choices=["alpha", "i860", "m68k", "m88k", "mips", "mipsel", "ns32k", "ppc", "sparc", "sparc64", "x86_16", "all"])
     ap.add_argument("--gxemul", default=os.path.join(REPO_ROOT, "..", "gxemul", "gxemul"))
     ap.add_argument("--lemu", default=os.path.join(REPO_ROOT, "..", "lemu", "build-sys"))
     ap.add_argument("--qemu", default=shutil.which("qemu-alpha") or "")
@@ -1101,6 +1259,8 @@ def main() -> int:
     failures = 0
     if args.arch in ("alpha", "all"):
         failures += run_alpha(args.gxemul, args.qemu, args.check_qemu)
+    if args.arch in ("i860", "all"):
+        failures += run_i860(args.mame, args.check_qemu)
     if args.arch in ("m68k", "all"):
         failures += run_m68k(args.mame, args.check_qemu)
     if args.arch in ("m88k", "all"):

@@ -12,7 +12,7 @@ Cross-architecture CPU instruction set exerciser for **emulators** and **real ha
 # 1. Run full test & verification suite (host ASan/UBSan + build + emulators + coverage)
 python3 tools/test_all.py
 
-# 2. Build all targets (Alpha + m68k + m88k + MIPS BE/LE + NS32000 + PowerPC/POWER + SPARC + 16-bit x86)
+# 2. Build all targets (Alpha + i860 + m68k + m88k + MIPS BE/LE + NS32000 + PowerPC/POWER + SPARC + 16-bit x86)
 python3 tools/build.py all
 
 # 3. Run in gxemul / qemu / lemu / mame
@@ -20,6 +20,7 @@ python3 tools/run.py all --gxemul ../gxemul/gxemul --qemu qemu-alpha
 
 # 4. Show architectural coverage reports (tested vs untested spec items)
 python3 tools/coverage.py report alpha
+python3 tools/coverage.py report i860
 python3 tools/coverage.py report m68k
 python3 tools/coverage.py report m88k
 python3 tools/coverage.py report mips
@@ -35,6 +36,10 @@ python3 tools/coverage.py report x86_16
 - **Alpha (DEC 3000/400, AXPVME)**:
   - **Standalone (SRM)**: BOOTP/TFTP netboot `build/alpha/opcode-gym-alpha-srm.net` (`>>> boot ewa0`) or write `build/alpha/opcode-gym-alpha-srm.img` to a bootable disk/CD.
   - **User-mode (NetBSD/OpenBSD/Linux/OSF1)**: copy `build/alpha/opcode-gym-alpha-posix.c` and run `cc -o opcode-gym opcode-gym-alpha-posix.c && ./opcode-gym`.
+- **Intel i860 (80860XR / 80860XP)**:
+  - **Standalone (`opcode-gym-i860-mame.bin` / `opcode-gym-i860-standalone.elf`)**: ELF32 (`EM_860=7`) and flat binary linked at `0xfffc0000` with live trap trampoline at `0xffffff00` (tests Core ALU, Shifts/SHRD, `fld.q`/`fst.q`++/`pfld`, `bc.t`/`bnc.t` annul & `bla`/`LCC`, scalar & pipelined IEEE-754 FPU, Dual-Op `pfam`/`pfsm`, 3D Graphics `fzchks`/`fzchkl`/`faddp`/`faddz`/`form`/`pst.d`, Dual-Instruction Mode `d.`, `EPSR.BE` big-endian data mode, SMC, and IT/DAT/FT traps).
+  - **Headless MAME (`shadfgtr`)**: `python3 tools/run.py i860` boots `build/i860/opcode-gym-i860-mame.bin` on MAME's `:vid_0` Intel i860XR @ 20 MHz without copyrighted ROMs.
+  - **User-mode (SVR4/i860, Stardent, iPSC/860, NeXTdimension)**: copy `build/i860/opcode-gym-i860-posix.c` and run `cc -o opcode-gym opcode-gym-i860-posix.c && ./opcode-gym`.
 - **Motorola 68000 family (MC68000 / 68010 / 68020 / 68030 / 68040 / 68060 + MC68881 / MC68882 / 68040 FPU)**:
   - **Standalone S-Record (`opcode-gym-m68k-srec.srec`)**: Motorola S-Record linked at `0x00010000` (entry `0x00010400`) for MVME147/MVME162/MVME167 Bug monitors or 68k SBCs.
   - **Headless MAME (`68ksbc`, `next`, `mvme162`)**: `python3 tools/run.py m68k` runs `build/m68k/opcode-gym-m68k-mame.bin` in full Supervisor Mode across MC68000, MC68030+68882, and MC68040 (testing `VBR`/`MOVEC`, `MOVE SR` 68000 vs 68010+ user-mode rule, `MOVE USP`, Privilege Violation vec 8, Trace `T1` vec 9, odd-word Address Error vec 3).
@@ -66,6 +71,7 @@ python3 tools/coverage.py report x86_16
 | Arch | Status | Targets | Target Real Hardware |
 |---|---|---|---|
 | Alpha | Milestone 1 done | `gxemul`, `gxemul-pal`, `srm` (`.net`/`.img`/`.elf`), `linux`, `posix.c` | DEC 3000/400 (EV4), AXPVME |
+| Intel i860 (`i860`) | Done | `mame` (`shadfgtr` `.bin`), `standalone.elf` (`EM_860`), `posix.c` | Intel 80860XR, 80860XP (NeXTdimension, iPSC/860, Stardent, SGI RealityEngine, Oki Station 7300) |
 | Motorola 68k (`m68k`) | Done | `linux` (ELF32 `EM_68K`), `mame` (`68ksbc`/`next`/`mvme162`), `srec`, `posix.c` | MC68000, MC68010, MC68020/030 + 68881/68882, MC68040, MC68060 (Sun-3, NeXT, MVME147/162, Amiga, Mac, Atari) |
 | m88k | Milestone 2 done | `gxemul`, `mvme` (`.srec`/`.elf`), `posix.c` | MVME187, MVME188, MVME197 (88110), NCD 88k |
 | MIPS (BE & LE) | Milestone 3 done | `gxemul`, `malta32/64`, `dec-prom` (`.ecoff`/`.elf`), `linux`, `posix.c` | DECstation 3100 (R2000), SGI Indigo (R3000), DECstation 5000/240 |
