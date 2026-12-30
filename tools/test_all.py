@@ -46,10 +46,11 @@ def main() -> int:
     step("Cross-check Alpha assembler against GNU as", [sys.executable, "test/test_asm_alpha.py"])
     step("Verify Intel i860 assembler against PRM App. B vectors", [sys.executable, "test/test_asm_i860.py"])
     step("Verify NS32000 assembler against NSC manual vectors", [sys.executable, "test/test_asm_ns32k.py"])
+    step("Verify DEC PDP-11 assembler against EB-23657-18 vectors", [sys.executable, "test/test_asm_pdp11.py"])
     step("Cross-check 16-bit x86 assembler against GNU as", [sys.executable, "test/test_asm_x86_16.py"])
     step("Verify SPARC assembler against V7/V8/V9 manual vectors", [sys.executable, "test/test_asm_sparc.py"])
     step("Verify M68k assembler against M68000PRM manual vectors", [sys.executable, "test/test_asm_m68k.py"])
-    step("Build all targets (alpha, i860, m68k, m88k, mips, mipsel, ns32k, ppc, sparc, sparc64, x86_16) & validate coverage.yaml",
+    step("Build all targets (alpha, i860, m68k, m88k, mips, mipsel, ns32k, pdp11, ppc, sparc, sparc64, x86_16) & validate coverage.yaml",
          [sys.executable, "tools/build.py", "all"])
     step(
         "Syntax-check all 10 generated POSIX C wrappers",
@@ -73,7 +74,7 @@ def main() -> int:
         ],
     )
     step("Run all architectures on emulators", [sys.executable, "tools/run.py", "all"])
-    for arch in ("alpha", "i860", "m68k", "m88k", "mips", "ns32k", "ppc", "sparc", "sparc64", "x86_16"):
+    for arch in ("alpha", "i860", "m68k", "m88k", "mips", "ns32k", "pdp11", "ppc", "sparc", "sparc64", "x86_16"):
         step(f"Coverage report ({arch})", [sys.executable, "tools/coverage.py", "report", arch])
     print("\nALL CHECKS PASSED")
     return 0

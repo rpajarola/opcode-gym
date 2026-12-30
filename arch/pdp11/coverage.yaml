@@ -1,0 +1,133 @@
+arch: pdp11
+manuals:
+  arch83: "DEC PDP-11 Architecture Handbook (EB-23657-18, 1983)"
+  j11prm: "DEC J-11 Programmer's Reference Manual (Jan 1982)"
+  ka11:   "DEC KA11 PDP-11/20 Processor Manual (Sep 1970)"
+  fp11:   "DEC FP11 Floating-Point Processor Maintenance Manual (DEC-11-HFPAA-C-D)"
+
+items:
+  pdp11.inst.addr_modes:
+    kind: instruction
+    variants: [pdp11-20, lsi11, t11, k1801vm1, k1801vm2, f11, j11]
+    mode: user
+    spec: "arch83 Ch.3 (All 8 addressing modes, byte vs word autoinc/dec, SP/PC always step by 2)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [base.addr_modes]
+    verified_hw: []
+
+  pdp11.inst.alu:
+    kind: instruction
+    variants: [pdp11-20, lsi11, t11, k1801vm1, k1801vm2, f11, j11]
+    mode: user
+    spec: "arch83 Ch.4 (MOV/MOVB sign-ext, ADD, SUB, CMP/CMPB, INC/DEC/NEG/COM/CLR/TST, ADC/SBC)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [base.alu]
+    verified_hw: []
+
+  pdp11.inst.logic_shift:
+    kind: instruction
+    variants: [pdp11-20, lsi11, t11, k1801vm1, k1801vm2, f11, j11]
+    mode: user
+    spec: "arch83 Ch.4 (BIT/BIC/BIS .w/.b, ASL/ASR/ROL/ROR .w/.b V=N^C, SWAB)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [base.logic, base.shift]
+    verified_hw: []
+
+  pdp11.inst.branches:
+    kind: instruction
+    variants: [pdp11-20, lsi11, t11, k1801vm1, k1801vm2, f11, j11]
+    mode: user
+    spec: "arch83 Ch.4 (All 15 branches, JMP, JSR/RTS, condition-code ops CCC/SCC/CLC..SEN)"
+    coverage: { normal: tested, edge: tested, trap: n/a }
+    tests: [base.branches]
+    verified_hw: []
+
+  pdp11.inst.leis:
+    kind: instruction
+    variants: [lsi11, t11, k1801vm1, k1801vm2, f11, j11]
+    mode: user
+    spec: "arch83 Ch.4 (XOR, SOB, SXT, MARK [absent on T-11], RTT)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [ext.leis, ext.mark]
+    verified_hw: []
+
+  pdp11.inst.eis:
+    kind: instruction
+    variants: [k1801vm2, f11, j11]
+    mode: user
+    spec: "arch83 Ch.4 (EIS: MUL, DIV, ASH, ASHC — KE11-E, 11/34..11/94, K1801VM2)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [ext.eis]
+    verified_hw: []
+
+  pdp11.inst.mxps_mfpt:
+    kind: instruction
+    variants: [lsi11, t11, k1801vm1, k1801vm2, f11, j11]
+    mode: priv
+    spec: "arch83 Ch.4 (MTPS, MFPS sign-ext & T-bit protection, MFPT processor model ID)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [ext.mxps, ext.mfpt]
+    verified_hw: []
+
+  pdp11.inst.fis:
+    kind: instruction
+    variants: [lsi11]
+    mode: user
+    spec: "arch83 Ch.5 / KE11-F (FIS: FADD, FSUB, FMUL, FDIV — 11/35, 11/40, LSI-11 KEV11-B)"
+    coverage: { normal: tested, edge: untested, trap: untested }
+    tests: [ext.fis]
+    verified_hw: []
+
+  pdp11.inst.fp11:
+    kind: instruction
+    variants: [f11, j11]
+    mode: user
+    spec: "arch83 Ch.5 / fp11 (FP11: SETF/SETD/CFCC, LDF/STF/ADDF/SUBF/MULF/DIVF/CMPF)"
+    coverage: { normal: tested, edge: untested, trap: untested }
+    tests: [ext.fp11]
+    verified_hw: []
+
+  pdp11.inst.cis:
+    kind: instruction
+    variants: [f11]
+    mode: user
+    spec: "arch83 Ch.7 (Commercial Instruction Set CIS11: MOVC, CMPC, LOCC, ADDP, CVTLP)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []
+
+  pdp11.behav.family_quirks:
+    kind: behavior
+    variants: [pdp11-20, lsi11, t11, k1801vm1, k1801vm2, f11, j11]
+    mode: user
+    spec: "arch83 Appendix B (MOV R,(R)+, JMP (R)+, JMP R vec 4 vs 10, SWAB V-bit)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [behav.family_quirks]
+    verified_hw: []
+
+  pdp11.behav.traps:
+    kind: behavior
+    variants: [pdp11-20, lsi11, t11, k1801vm1, k1801vm2, f11, j11]
+    mode: priv
+    spec: "arch83 Ch.2 & Ch.4 (Vectors 004 odd-addr, 010 illegal, 014 BPT/T-bit, 020 IOT, 030 EMT, 034 TRAP)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [behav.traps]
+    verified_hw: []
+
+  pdp11.behav.gen_guard:
+    kind: behavior
+    variants: [pdp11-20, lsi11, t11, k1801vm1, k1801vm2, f11, j11]
+    mode: priv
+    spec: "arch83 Appendix B (Cross-generation illegal-opcode guards: no EIS on T11/VM1, no MARK on T11, no MFPT on VM1/VM2)"
+    coverage: { normal: tested, edge: tested, trap: tested }
+    tests: [guard.no_eis, guard.no_mark, guard.no_mfpt]
+    verified_hw: []
+
+  pdp11.behav.mmu_modes:
+    kind: behavior
+    variants: [f11, j11]
+    mode: priv
+    spec: "arch83 Ch.6 / j11prm (KT11/KDJ11 18/22-bit MMU, K/S/U PAR/PDR, Split I/D, MFPI/MTPI/MFPD/MTPD, SPL)"
+    coverage: { normal: untested, edge: untested, trap: untested }
+    tests: []
+    verified_hw: []

@@ -27,6 +27,7 @@ from arch.m68k.gen_suite import build_m68k_suite
 from arch.m88k.gen_suite import build_m88k_suite
 from arch.mips.gen_suite import build_mips_suite
 from arch.ns32k.gen_suite import build_ns32k_suite
+from arch.pdp11.gen_suite import build_pdp11_suite
 from arch.ppc.gen_suite import build_ppc_suite
 from arch.sparc.gen_suite import build_sparc_suite
 from arch.sparc64.gen_suite import build_sparc64_suite
@@ -37,6 +38,7 @@ from tools.asm.m68k import M68kAssembler
 from tools.asm.m88k import M88kAssembler
 from tools.asm.mips import MipsAssembler
 from tools.asm.ns32k import Ns32kAssembler
+from tools.asm.pdp11 import PDP11Assembler
 from tools.asm.ppc import PpcAssembler
 from tools.asm.sparc import SparcAssembler
 from tools.asm.x86_16 import X86_16Assembler
@@ -45,6 +47,7 @@ from tools.img.aout_sparc import OBP_LOAD_ADDR, build_sparc_aout
 from tools.img.ecoff import build_ecoff
 from tools.img.elf import EM_68K, EM_860, EM_88K, EM_ALPHA, EM_MIPS, EM_NS32K, EM_PPC, EM_SPARC, EM_SPARCV9, build_elf32, build_elf64
 from tools.img.mz_exe import build_bios_floppy, build_mz_exe
+from tools.img.pdp11_lda import build_pdp11_lda
 from tools.img.posix_c import emit_posix_c
 from tools.img.srec import build_srec
 from tools.img.srm import SRM_LOAD_ADDR, build_srm_bootblock_img, build_srm_raw
@@ -896,9 +899,47 @@ def build_i860(outdir: str) -> None:
             print(f"Built {out_path} ({len(c_src)} bytes, {len(img.relocs32)} relocs)")
 
 
+def build_pdp11(outdir: str) -> None:
+    os.makedirs(outdir, exist_ok=True)
+    harness_asm = compile_file(os.path.join(REPO_ROOT, "core", "harness.c"), arch="pdp11")
+    suite_asm, manifest = build_pdp11_suite()
+
+    manifest_path = os.path.join(outdir, "manifest.json")
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+    errs = validate_coverage("pdp11", set(manifest["specs"]), set(manifest["ids"]))
+    if errs:
+        for e in errs:
+            print(f"COVERAGE VALIDATION ERROR: {e}", file=sys.stderr)
+        raise SystemExit(1)
+
+    rt_src = open(os.path.join(REPO_ROOT, "rt", "pdp11", "rt_standalone.S"), "r", encoding="utf-8").read()
+    asm = PDP11Assembler()
+    asm.add_source(rt_src)
+    asm.add_source(harness_asm)
+    asm.add_source(suite_asm)
+    base_addr = 0x0200
+    img = asm.assemble(base_addr=base_addr)
+    total_end = base_addr + len(img.data) + img.bss_size
+    if total_end > 0xe000:
+        raise RuntimeError(f"PDP-11 image end 0x{total_end:04x} overflows 56 KiB RAM (0xe000)")
+
+    bin_path = os.path.join(outdir, "opcode-gym-pdp11.bin")
+    with open(bin_path, "wb") as f:
+        f.write(img.data)
+    lda_bytes = build_pdp11_lda(bytes(img.data), load_addr=base_addr, entry_addr=base_addr)
+    lda_path = os.path.join(outdir, "opcode-gym-pdp11.lda")
+    with open(lda_path, "wb") as f:
+        f.write(lda_bytes)
+    print(
+        f"Built {bin_path} + {lda_path} "
+        f"({len(img.data)} bytes + BSS={img.bss_size}B -> end=0x{total_end:04x}, {len(img.relocs)} relocs)"
+    )
+
+
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: tools/build.py <alpha|i860|m68k|m88k|mips|mipsel|ns32k|ppc|sparc|sparc64|x86_16|all>")
+        print("usage: tools/build.py <alpha|i860|m68k|m88k|mips|mipsel|ns32k|pdp11|ppc|sparc|sparc64|x86_16|all>")
         return 1
     arch = sys.argv[1]
     if arch == "all":
@@ -909,6 +950,7 @@ def main() -> int:
         build_mips(os.path.join(REPO_ROOT, "build", "mips"), big_endian=True)
         build_mips(os.path.join(REPO_ROOT, "build", "mipsel"), big_endian=False)
         build_ns32k(os.path.join(REPO_ROOT, "build", "ns32k"))
+        build_pdp11(os.path.join(REPO_ROOT, "build", "pdp11"))
         build_ppc(os.path.join(REPO_ROOT, "build", "ppc"))
         build_sparc(os.path.join(REPO_ROOT, "build", "sparc"))
         build_sparc64(os.path.join(REPO_ROOT, "build", "sparc64"))
@@ -935,6 +977,9 @@ def main() -> int:
         return 0
     if arch == "ns32k":
         build_ns32k(outdir)
+        return 0
+    if arch == "pdp11":
+        build_pdp11(outdir)
         return 0
     if arch == "ppc":
         build_ppc(outdir)

@@ -12,7 +12,7 @@ Cross-architecture CPU instruction set exerciser for **emulators** and **real ha
 # 1. Run full test & verification suite (host ASan/UBSan + build + emulators + coverage)
 python3 tools/test_all.py
 
-# 2. Build all targets (Alpha + i860 + m68k + m88k + MIPS BE/LE + NS32000 + PowerPC/POWER + SPARC + 16-bit x86)
+# 2. Build all targets (Alpha + i860 + m68k + m88k + MIPS BE/LE + NS32000 + PDP-11 + PowerPC/POWER + SPARC + 16-bit x86)
 python3 tools/build.py all
 
 # 3. Run in gxemul / qemu / lemu / mame
@@ -25,6 +25,7 @@ python3 tools/coverage.py report m68k
 python3 tools/coverage.py report m88k
 python3 tools/coverage.py report mips
 python3 tools/coverage.py report ns32k
+python3 tools/coverage.py report pdp11
 python3 tools/coverage.py report ppc
 python3 tools/coverage.py report sparc
 python3 tools/coverage.py report sparc64
@@ -54,6 +55,9 @@ python3 tools/coverage.py report x86_16
   - **Standalone (PC532)**: load `build/ns32k/opcode-gym-ns32k-pc532.bin` (or `.elf`) at `0x00008000` (outputs to SCN2681 DUART Ch.0 at `0x28000000`).
   - **Headless MAME (`db32016`, `ceres1`, `pc532`)**: `python3 tools/run.py ns32k` runs the self-relocating PIC image `build/ns32k/opcode-gym-ns32k-mame.bin` across all 3 NS32k generations without copyrighted ROMs.
   - **User-mode (NetBSD/pc532, Genix, Sequent)**: copy `build/ns32k/opcode-gym-ns32k-posix.c` and run `cc -o opcode-gym opcode-gym-ns32k-posix.c && ./opcode-gym`.
+- **DEC PDP-11 (11/20 through J-11 11/94, LSI-11, T-11, K1801VM1/VM2)**:
+  - **Standalone (`opcode-gym-pdp11.lda` / `opcode-gym-pdp11.bin`)**: DEC Absolute Loader `.lda` tape and flat binary linked at `0x0200` (octal `001000`, < 32 KiB total RAM footprint using pure 11/20 Direct-Threaded harness code), outputs to standard DEC DL11 console (`177564`/`177566`) on real PDP-11s and SIMH (`load opcode-gym-pdp11.lda; go`). Auto-probes LEIS, MARK, EIS, MXPS, MFPT, SPL, FIS, FP11, odd-address trap, and Appendix B family quirks.
+  - **Headless MAME (`pdp11ub`, `uknc`)**: `python3 tools/run.py pdp11` runs `build/pdp11/opcode-gym-pdp11.bin` across DEC T11 (`MFPT=4`, no `MARK`/`EIS`) and `K1801VM2` (`MARK`, no `MFPT`) without copyrighted ROMs.
 - **POWER / PowerPC (RS/6000 POWER1/POWER2, IBM 7011-250 PPC601, PowerMac)**:
   - **Standalone (PowerMac / CHRP / PReP OpenFirmware)**: boot `build/ppc/opcode-gym-ppc-ofw.elf` from OpenFirmware (`boot enet:,opcode-gym-ppc-ofw.elf` or `boot hd:,opcode-gym-ppc-ofw.elf`).
   - **User-mode (AIX on RS/6000 POWER1/POWER2/PPC601, Mac OS X / NetBSD / OpenBSD / Linux/ppc)**: copy `build/ppc/opcode-gym-ppc-posix.c` and run `cc -o opcode-gym opcode-gym-ppc-posix.c && ./opcode-gym` (uses POWER/PowerPC Common Mode and auto-probes POWER1/POWER2/PPC601/classic PowerPC via `SIGILL`).
@@ -76,6 +80,7 @@ python3 tools/coverage.py report x86_16
 | m88k | Milestone 2 done | `gxemul`, `mvme` (`.srec`/`.elf`), `posix.c` | MVME187, MVME188, MVME197 (88110), NCD 88k |
 | MIPS (BE & LE) | Milestone 3 done | `gxemul`, `malta32/64`, `dec-prom` (`.ecoff`/`.elf`), `linux`, `posix.c` | DECstation 3100 (R2000), SGI Indigo (R3000), DECstation 5000/240 |
 | NS32000 | Done | `mame` (PIC `.bin` for `db32016`/`ceres1`/`pc532`), `pc532` (`.bin`/`.elf`), `posix.c` | DB32016 (NS32016), Ceres-1 (NS32032), PC532 (NS32532+NS32381) |
+| DEC PDP-11 (`pdp11`) | Done | `.lda` (DEC Absolute Loader), `.bin` (DL11 console), `mame` (`pdp11ub` T11, `uknc` K1801VM2) | PDP-11/03..11/94, LSI-11, T-11, F-11, J-11, Elektronika BK/UKNC (32+ KiB RAM) |
 | POWER / PowerPC | Done | `gxemul`, `prep`, `ofw`, `linux`, `posix.c` | IBM RS/6000 (POWER1/POWER2), IBM 7011-250 (PPC601), PowerMac |
 | SPARC (V7/SPARClite/V8/LEON3/V8+) | Done | `linux` (ELF32), `mame` (`sun4_60` PROM), `obp` (Sun `a.out`), `posix.c` | Sun4/4c/4m SPARCstation, SPARClite, LEON3, UltraSPARC (V8+) |
 | SPARC64 (Native V9 LP64 + VIS 1/2 + Quad) | Done | `linux` (ELF64 `EM_SPARCV9`), `posix.c` | UltraSPARC I/II/III/IV/T1/T2, Fujitsu SPARC64 |

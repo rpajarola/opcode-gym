@@ -1245,9 +1245,166 @@ def run_i860(mame_bin: str, check_strict: bool) -> int:
     return failures
 
 
+def _run_mame_pdp11(
+    mame_bin: str,
+    label: str,
+    driver: str,
+    cpu_tag: str,
+    board_hint: int,
+    bin_path: str,
+    timeout: int = 35,
+) -> tuple[bool, str]:
+    """Run opcode-gym-pdp11.bin on headless MAME (pdp11ub T11, bk0010 K1801VM1, uknc K1801VM2)."""
+    img_bytes = open(bin_path, "rb").read()
+    td = tempfile.mkdtemp(prefix=f"og-mame-{driver}-")
+    rdir = os.path.join(td, driver)
+    os.makedirs(rdir)
+    out_path = os.path.join(td, "con.out")
+    lua_path = os.path.join(td, "run.lua")
+    try:
+        if driver == "pdp11ub":
+            # 4 x 512B M9301-YA PROMs (fill with 0o000777 = `br .` so CPU idles until Lua loads RAM)
+            idle = struct.pack("<H", 0o000777) * 256
+            for fn in ("23-034a9.bin", "23-035a9.bin", "23-036a9.bin", "23-037a9.bin"):
+                with open(os.path.join(rdir, fn), "wb") as f:
+                    f.write(idle)
+            # RX01 controller PROMs required by MAME pdp11ub device tree
+            for fn in (
+                "23-111a2.e13", "23-421a2.e3", "23-257a2.e14", "23-258a2.e4",
+                "23-115a2.e15", "23-116a2.e5", "23-117a2.e16", "23-118a2.e6",
+                "23-259a2.e17", "23-260a2.e7", "23-121a2.e18", "23-122a2.e8",
+            ):
+                with open(os.path.join(rdir, fn), "wb") as f:
+                    f.write(b"\x00" * 256)
+        elif driver == "bk0010":
+            for fn, sz in (("monit10.rom", 0x2000), ("focal.rom", 0x2000), ("tests.rom", 0x1f80)):
+                buf = bytearray(struct.pack("<H", 0o000777) * (sz // 2))
+                with open(os.path.join(rdir, fn), "wb") as f:
+                    f.write(buf)
+        elif driver == "uknc":
+            buf = bytearray(struct.pack("<H", 0o000777) * (0x8000 // 2))
+            with open(os.path.join(rdir, "uknc.rom"), "wb") as f:
+                f.write(buf)
+        else:
+            raise ValueError(f"unsupported MAME PDP-11 driver {driver!r}")
+
+        img_file = os.path.join(td, "pdp11.bin")
+        with open(img_file, "wb") as f:
+            f.write(img_bytes)
+
+        lua = f"""
+local loaded = false
+local exited = false
+local frames = 0
+local tap_handle = nil
+local out_chars = {{}}
+emu.register_frame_done(function()
+    if exited then return end
+    frames = frames + 1
+    local cpu = manager.machine.devices[{cpu_tag!r}]
+    local mem = cpu.spaces["program"]
+    if not loaded then
+        loaded = true
+        -- Zero 32 KiB RAM (0x0000..0x7fff)
+        for off = 0, 0x7ffe, 2 do
+            mem:write_u16(off, 0)
+        end
+        -- Load PDP-11 binary at 0x0200
+        local f = assert(io.open({img_file!r}, "rb"))
+        local data = f:read("*all")
+        f:close()
+        local n = #data
+        local i = 1
+        while i + 1 <= n do
+            local b0, b1 = data:byte(i, i + 1)
+            mem:write_u16(0x0200 + (i - 1), b0 + b1 * 256)
+            i = i + 2
+        end
+        -- Configure MAME mailbox mode + board hint
+        mem:write_u16(0x0208, 1)
+        mem:write_u16(0x020a, {board_hint})
+        -- Install instant write tap on _hdr_tx_word (0x0206)
+        tap_handle = mem:install_write_tap(0x0206, 0x0207, "og_tx", function(offset, data, mask)
+            out_chars[#out_chars + 1] = string.char(data & 0xff)
+        end)
+        cpu.state["PSW"].value = 0
+        cpu.state["SP"].value = 0x7800
+        cpu.state["PC"].value = 0x0200
+        return
+    end
+    local done = mem:read_u16(0x0204)
+    if done ~= 0 or frames >= 3000 then
+        exited = true
+        local of = assert(io.open({out_path!r}, "wb"))
+        of:write(table.concat(out_chars))
+        if done == 0 then
+            of:write(string.format("\\n[TIMEOUT frames=%d PC=%06o SP=%06o PSW=%03o]\\n",
+                frames, cpu.state["PC"].value, cpu.state["SP"].value, cpu.state["PSW"].value))
+        elseif done == 99 then
+            local sp = cpu.state["SP"].value
+            of:write(string.format("\\n[FATAL TRAP PC=%06o SP=%06o PSW=%03o R4=%06o R5=%06o fPC=0x%04x fPSW=%03o]\\n",
+                cpu.state["PC"].value, sp, cpu.state["PSW"].value,
+                cpu.state["R4"].value, cpu.state["R5"].value,
+                mem:read_u16(sp), mem:read_u16(sp + 2)))
+        end
+        of:close()
+        manager.machine:exit()
+    end
+end)
+"""
+        with open(lua_path, "w", encoding="utf-8") as f:
+            f.write(lua)
+
+        cmd = [
+            mame_bin, driver, "-rompath", td,
+            "-video", "none", "-sound", "none", "-nothrottle",
+            "-skip_gameinfo", "-seconds_to_run", str(timeout),
+            "-autoboot_script", lua_path,
+        ]
+        print(f"\n=== {label} ===")
+        print("$ " + " ".join(cmd))
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout + 10)
+        except subprocess.TimeoutExpired:
+            print("  TIMEOUT")
+        out = open(out_path, "r", encoding="latin-1", errors="replace").read() if os.path.exists(out_path) else ""
+        return _print_interesting(out), out
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
+
+def run_pdp11(mame_bin: str, check_strict: bool) -> int:
+    bdir = os.path.join(REPO_ROOT, "build", "pdp11")
+    bin_path = os.path.join(bdir, "opcode-gym-pdp11.bin")
+    failures = 0
+    if not (mame_bin and os.path.exists(mame_bin) and os.path.exists(bin_path)):
+        print("(mame or pdp11 binary not found, skipping)")
+        return 0
+    # Known genuine MAME v0.264 t11/k1801vm2 bugs:
+    # - behav.traps.tbit_rti.0: MAME v0.264 does not implement PSW T-bit single-step trace traps (vec 014)
+    # - uknc (K1801VM2): MAME v0.264 omits EIS (MUL/DIV/ASH/ASHC, CAP_PDP11_EIS=0x08) on K1801VM2
+    mame_pdp11_known = {"behav.traps.tbit_rti.0"}
+    for label, driver, cpu_tag, bhint, req_c, forb_c, k_miss in [
+        ("mame pdp11ub (DEC T11 / PDP-11/21: LEIS no MARK, MXPS, MFPT=4)", "pdp11ub", ":maincpu", 1, 0x233, 0x5cc, 0x000),
+        ("mame uknc (K1801VM2: LEIS + MARK + MXPS, no MFPT)",              "uknc",    ":subcpu",  3, 0x21f, 0x5e0, 0x008),
+    ]:
+        ok, out = _run_mame_pdp11(mame_bin, label, driver, cpu_tag, bhint, bin_path)
+        if not _check_target_caps(
+            out, req_caps=req_c, forbid_caps=forb_c,
+            known_missing_caps=k_miss, check_strict=check_strict
+        ):
+            failures += 1
+        if check_strict:
+            if not ok:
+                failures += 1
+        elif _unexpected_fails(out, mame_pdp11_known):
+            failures += 1
+    return failures
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("arch", choices=["alpha", "i860", "m68k", "m88k", "mips", "mipsel", "ns32k", "ppc", "sparc", "sparc64", "x86_16", "all"])
+    ap.add_argument("arch", choices=["alpha", "i860", "m68k", "m88k", "mips", "mipsel", "ns32k", "pdp11", "ppc", "sparc", "sparc64", "x86_16", "all"])
     ap.add_argument("--gxemul", default=os.path.join(REPO_ROOT, "..", "gxemul", "gxemul"))
     ap.add_argument("--lemu", default=os.path.join(REPO_ROOT, "..", "lemu", "build-sys"))
     ap.add_argument("--qemu", default=shutil.which("qemu-alpha") or "")
@@ -1271,6 +1428,8 @@ def main() -> int:
         failures += run_mips(args.gxemul, args.lemu, big_endian=False, check_known=args.check_gxemul_known)
     if args.arch in ("ns32k", "all"):
         failures += run_ns32k(args.mame, args.check_qemu)
+    if args.arch in ("pdp11", "all"):
+        failures += run_pdp11(args.mame, args.check_qemu)
     if args.arch in ("ppc", "all"):
         failures += run_ppc(args.gxemul, args.lemu, args.check_qemu, args.check_gxemul_known)
     if args.arch in ("sparc", "all"):
