@@ -69,6 +69,8 @@ _start:
 	mov	#0o340,    @#0o032
 	mov	#_vec_034, @#0o034
 	mov	#0o340,    @#0o036
+	mov	#_vec_100, @#0o100	/* Q-Bus BEVNT / KW11-L line clock: ignore */
+	mov	#0o340,    @#0o102
 	mov	#_vec_244, @#0o244
 	mov	#0o340,    @#0o246
 
@@ -200,6 +202,8 @@ _vec_034:
 	mov	#0o034, @#_pdp_tvec
 	mov	#OG_TRAP_OTHER, @#_pdp_tkind
 	br	_pdp_trap_common
+_vec_100:
+	rti
 _vec_244:
 	mov	#0o244, @#_pdp_tvec
 	mov	#OG_TRAP_ARITH, @#_pdp_tkind

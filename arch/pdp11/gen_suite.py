@@ -680,9 +680,9 @@ def build_pdp11_suite() -> tuple[str, dict]:
         "\tmov\t0(r2), r0",             # multiplicand (in r0)
         "\tmov\t8(r2), r3",             # multiplier (src)
         "\tmul\tr3, r0",                # (r0:r1) = r0 * r3
+        "\tjsr\tpc, _pdp_get_nzvc",     # capture N/Z/V/C BEFORE mov clobbers flags!
         "\tmov\tr0, 26(r2)",            # hi16
         "\tmov\tr1, 24(r2)",            # lo16
-        "\tjsr\tpc, _pdp_get_nzvc",
         "\tmov\tr3, 28(r2)",            # flags in word 2
         "\tclr\t30(r2)",
         "\trts\tpc",
@@ -712,9 +712,12 @@ def build_pdp11_suite() -> tuple[str, dict]:
         "\tmov\t2(r2), r0",             # hi16
         "\tmov\t8(r2), r3",             # divisor
         "\tdiv\tr3, r0",                # r0=quot, r1=rem
-        "\tmov\tr0, 24(r2)",            # lo16 = quot
+        "\tjsr\tpc, _pdp_get_nzvc",     # capture N/Z/V/C BEFORE mov clobbers flags!
+        "\tbit\t#2, r3",                # EB-23657-18: N and Z are unspecified when V=1
+        "\tbeq\t1f",
+        "\tbic\t#0xc, r3",
+        "1:\tmov\tr0, 24(r2)",          # lo16 = quot
         "\tmov\tr1, 26(r2)",            # hi16 = rem
-        "\tjsr\tpc, _pdp_get_nzvc",
         "\tmov\tr3, 28(r2)",
         "\tclr\t30(r2)",
         "\trts\tpc",
@@ -760,9 +763,9 @@ def build_pdp11_suite() -> tuple[str, dict]:
         "\tmov\t2(r2), r0",             # hi16
         "\tmov\t8(r2), r3",             # shift count
         "\tashc\tr3, r0",
+        "\tjsr\tpc, _pdp_get_nzvc",     # capture N/Z/V/C BEFORE mov clobbers flags!
         "\tmov\tr1, 24(r2)",
         "\tmov\tr0, 26(r2)",
-        "\tjsr\tpc, _pdp_get_nzvc",
         "\tmov\tr3, 28(r2)",
         "\tclr\t30(r2)",
         "\trts\tpc",

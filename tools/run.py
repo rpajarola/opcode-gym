@@ -1373,13 +1373,62 @@ end)
         shutil.rmtree(td, ignore_errors=True)
 
 
-def run_pdp11(mame_bin: str, check_strict: bool) -> int:
+def _run_simh_pdp11(
+    simh_bin: str,
+    label: str,
+    cpu_cmds: list[str],
+    lda_path: str,
+    timeout: int = 15,
+) -> tuple[bool, str]:
+    """Run opcode-gym-pdp11.lda on OpenSIMH pdp11 simulator via DL11 console."""
+    script = "\n".join(cpu_cmds + [f"load {lda_path}", "go", "quit", ""])
+    print(f"\n=== {label} ===")
+    print(f"$ {simh_bin}  [{'; '.join(cpu_cmds)}]")
+    try:
+        p = subprocess.run(
+            [simh_bin],
+            input=script,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        out = (p.stdout + "\n" + p.stderr).replace("\r", "")
+    except subprocess.TimeoutExpired:
+        print("  TIMEOUT")
+        out = ""
+    return _print_interesting(out), out
+
+
+def run_pdp11(mame_bin: str, simh_bin: str, check_strict: bool) -> int:
     bdir = os.path.join(REPO_ROOT, "build", "pdp11")
     bin_path = os.path.join(bdir, "opcode-gym-pdp11.bin")
+    lda_path = os.path.join(bdir, "opcode-gym-pdp11.lda")
     failures = 0
+
+    if simh_bin and os.path.exists(simh_bin) and os.path.exists(lda_path):
+        for label, cpu_cmds, req_c, forb_c in [
+            ("opensimh pdp11 (11/20 KA11: base ISA only + odd-addr trap + 11/20 quirks)",
+             ["set cpu 11/20"], 0x601, 0x1fe),
+            ("opensimh pdp11 (11/03 LSI-11 + KEV11-B EIS/FIS + MXPS, no odd-addr trap)",
+             ["set cpu 11/03", "set cpu eis", "set cpu fis"], 0x29f, 0x560),
+            ("opensimh pdp11 (11/40 KD11-A + KE11-E EIS + KE11-F FIS + odd-addr trap)",
+             ["set cpu 11/40", "set cpu fis"], 0x68f, 0x170),
+            ("opensimh pdp11 (11/45 KB11-A + EIS + FP11 + SPL + odd-addr trap)",
+             ["set cpu 11/45", "set cpu fpp"], 0x74f, 0x0b0),
+            ("opensimh pdp11 (11/23 F-11: MFPT=3, EIS, FP11, MXPS, no odd-addr trap)",
+             ["set cpu 11/23", "set cpu fpp"], 0x33f, 0x4c0),
+            ("opensimh pdp11 (11/73 J-11: MFPT=5, EIS, FP11, MXPS, SPL, odd-addr trap)",
+             ["set cpu 11/73", "set cpu fpp"], 0x77f, 0x080),
+        ]:
+            ok, out = _run_simh_pdp11(simh_bin, label, cpu_cmds, lda_path)
+            if not _check_target_caps(out, req_caps=req_c, forbid_caps=forb_c, check_strict=check_strict):
+                failures += 1
+            if not ok:
+                failures += 1
+
     if not (mame_bin and os.path.exists(mame_bin) and os.path.exists(bin_path)):
-        print("(mame or pdp11 binary not found, skipping)")
-        return 0
+        print("(mame or pdp11 binary not found, skipping MAME)")
+        return failures
     # Known genuine MAME v0.264 t11/k1801vm2 bugs:
     # - behav.traps.tbit_rti.0: MAME v0.264 does not implement PSW T-bit single-step trace traps (vec 014)
     # - uknc (K1801VM2): MAME v0.264 omits EIS (MUL/DIV/ASH/ASHC, CAP_PDP11_EIS=0x08) on K1801VM2
@@ -1409,6 +1458,7 @@ def main() -> int:
     ap.add_argument("--lemu", default=os.path.join(REPO_ROOT, "..", "lemu", "build-sys"))
     ap.add_argument("--qemu", default=shutil.which("qemu-alpha") or "")
     ap.add_argument("--mame", default=shutil.which("mame") or ("/usr/games/mame" if os.path.exists("/usr/games/mame") else ""))
+    ap.add_argument("--simh", default=shutil.which("pdp11") or os.path.join(REPO_ROOT, "..", "simh", "BIN", "pdp11"))
     ap.add_argument("--check-qemu", action="store_true")
     ap.add_argument("--check-gxemul-known", action="store_true")
     args = ap.parse_args()
@@ -1429,7 +1479,7 @@ def main() -> int:
     if args.arch in ("ns32k", "all"):
         failures += run_ns32k(args.mame, args.check_qemu)
     if args.arch in ("pdp11", "all"):
-        failures += run_pdp11(args.mame, args.check_qemu)
+        failures += run_pdp11(args.mame, args.simh, args.check_qemu)
     if args.arch in ("ppc", "all"):
         failures += run_ppc(args.gxemul, args.lemu, args.check_qemu, args.check_gxemul_known)
     if args.arch in ("sparc", "all"):
