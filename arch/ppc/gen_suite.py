@@ -591,6 +591,59 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
         alu_cases.append(_case("thk_add_rc", f"int.alu.rc.add.{idx}", "ppc.inst.add_sub",
                                _encode_one("add. r6, r4, r5"), in0=a, in1=b,
                                exp0=(_ppc_cr0_for(res) << 32) | res))
+
+    # Full 32-bit CR (CR0 + CR1..CR7 preservation) and XER preservation on Rc=1 carry/subf ops
+    # Initial CR = 0x52345678, initial XER = 0xa0000015 (SO=1, OV=0, CA=1, byte_count=0x15)
+    for mnem, is_unary, ppc_only, fn in [
+        ("addc.",   False, False, lambda a, b, ca: ((a + b) & MASK32, 1 if (a + b) > MASK32 else 0)),
+        ("adde.",   False, False, lambda a, b, ca: ((a + b + ca) & MASK32, 1 if (a + b + ca) > MASK32 else 0)),
+        ("subfc.",  False, False, lambda a, b, ca: ((((~a) & MASK32) + b + 1) & MASK32, 1 if (((~a) & MASK32) + b + 1) > MASK32 else 0)),
+        ("subfe.",  False, False, lambda a, b, ca: ((((~a) & MASK32) + b + ca) & MASK32, 1 if (((~a) & MASK32) + b + ca) > MASK32 else 0)),
+        ("addze.",  True,  False, lambda a, b, ca: ((a + ca) & MASK32, 1 if (a + ca) > MASK32 else 0)),
+        ("addme.",  True,  False, lambda a, b, ca: ((a + MASK32 + ca) & MASK32, 1 if (a + MASK32 + ca) > MASK32 else 0)),
+        ("subfze.", True,  False, lambda a, b, ca: ((((~a) & MASK32) + ca) & MASK32, 1 if (((~a) & MASK32) + ca) > MASK32 else 0)),
+        ("subfme.", True,  False, lambda a, b, ca: ((((~a) & MASK32) + MASK32 + ca) & MASK32, 1 if (((~a) & MASK32) + MASK32 + ca) > MASK32 else 0)),
+        ("subf.",   False, True,  lambda a, b, ca: ((((~a) & MASK32) + b + 1) & MASK32, ca)),
+    ]:
+        tname = f"thk_rcfull_{mnem.rstrip('.')}"
+        ins = f"{mnem} r6, r4" if is_unary else f"{mnem} r6, r4, r5"
+        op = _encode_one(ins)
+        sb.add_thunk(tname, [
+            "\tlwz\tr4, 4(r3)", "\tlwz\tr5, 12(r3)",
+            "\tld32\tr0, 0x52345678", "\tmtcrf\t0xff, r0",
+            "\tld32\tr0, 0xa0000015", "\tmtxer\tr0",   # SO=1, OV=0, CA=1, bc=0x15
+            f"\t{ins}",
+            "\tmfcr\tr7",                              # full 32-bit CR (CR0 updated w/ SO=1, CR1..7 untouched!)
+            "\tmfxer\tr8",                             # full 32-bit XER (SO=1, OV=0, CA updated/kept, bc=0x15!)
+            "\tli\tr0, 0", "\tmtxer\tr0",
+            "\txor\tr7, r7, r8",                       # fold XER into hi32 for single-word verification
+            "\tstw\tr7, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+        ])
+        a, b = 0x7fffffff, 0x80000002
+        res, new_ca = fn(a, b, 1)
+        exp_cr = ((_ppc_cr0_for(res, so=1)) << 28) | 0x02345678
+        exp_xer = 0x80000015 | (new_ca << 29)
+        spec_id = "ppc.inst.add_sub" if ppc_only else "ppc.inst.carry_ext"
+        tgt_list = ppc_isa_cases if ppc_only else alu_cases
+        tgt_list.append(_case(
+            tname, f"int.alu.rc.{mnem.rstrip('.')}", spec_id, op,
+            in0=a, in1=b, exp0=((exp_cr ^ exp_xer) << 32) | res,
+        ))
+
+    # Non-clobber check: non-Rc / non-OE / non-carry ALU ops must preserve full CR and XER[SO,OV,CA,bc]
+    sb.add_thunk("thk_alu_preserve", [
+        "\tld32\tr0, 0x13579bdf", "\tmtcrf\t0xff, r0",
+        "\tld32\tr0, 0xe0000015", "\tmtxer\tr0",       # SO=1, OV=1, CA=1, bc=0x15
+        "\tld32\tr4, 0x7fffffff", "\tli\tr5, 1",
+        "\tadd\tr6, r4, r5",                           # OE=0, Rc=0, no carry -> CR & XER unchanged!
+        "\taddi\tr6, r6, -1",                          # CR & XER unchanged!
+        "\taddis\tr6, r6, 1",                          # CR & XER unchanged!
+        "\tmfcr\tr7", "\tmfxer\tr8",
+        "\tli\tr0, 0", "\tmtxer\tr0",
+        "\tstw\tr7, 24(r3)", "\tstw\tr8, 28(r3)", "\tblr",
+    ])
+    alu_cases.append(_case("thk_alu_preserve", "int.alu.rc.preserve_cr_xer", "ppc.inst.add_sub",
+                           _encode_one("add r6, r4, r5"), exp0=(0x13579bdf << 32) | 0xe0000015))
     sb.add_group("int.alu", CAP_PPC_BASE, 0, 0, alu_cases)
 
     # 2. Logic & Bit/Sign Extension
@@ -681,6 +734,30 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
         ])
         cr_cases.append(_case(tname, f"int.cr.logic.{mnem}", "ppc.inst.cr_ops",
                               _encode_one(f"{mnem} 16, 8, 12"), exp0=truth))
+
+    # Full 32-bit CR non-clobber & bit-31 indexing check across all 4 (bit0, bit1) patterns
+    for mnem, fn in [
+        ("crand",  lambda a, b: a & b),
+        ("cror",   lambda a, b: a | b),
+        ("crxor",  lambda a, b: a ^ b),
+        ("crnor",  lambda a, b: (~(a | b)) & 1),
+        ("creqv",  lambda a, b: (~(a ^ b)) & 1),
+        ("crandc", lambda a, b: a & (1 - b)),
+        ("crorc",  lambda a, b: a | (1 - b)),
+    ]:
+        tname = f"thk_cr32_{mnem}"
+        sb.add_thunk(tname, [
+            "\tlwz\tr4, 4(r3)", "\tlwz\tr5, 12(r3)",
+            "\tmtcrf\t0xff, r4", f"\t{mnem}\t31, 0, 1", "\tmfcr\tr6",
+            "\tmtcrf\t0xff, r5", f"\t{mnem}\t31, 0, 1", "\tmfcr\tr7",
+            "\tstw\tr6, 24(r3)", "\tstw\tr7, 28(r3)", "\tblr",
+        ])
+        op = _encode_one(f"{mnem} 31, 0, 1")
+        for pidx, (p0, p1) in enumerate([(0x00000000, 0x55555555), (0xaaaaaaaa, 0xffffffff)]):
+            e0 = (p0 & 0xfffffffe) | fn((p0 >> 31) & 1, (p0 >> 30) & 1)
+            e1 = (p1 & 0xfffffffe) | fn((p1 >> 31) & 1, (p1 >> 30) & 1)
+            cr_cases.append(_case(tname, f"int.cr.logic.{mnem}_cr32.{pidx}", "ppc.inst.cr_ops",
+                                  op, in0=p0, in1=p1, exp0=(e0 << 32) | e1))
 
     # mtcrf partial mask + mcrf
     sb.add_thunk("thk_mcrf_mtcrf", [
@@ -2148,6 +2225,43 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
     ])
     ovf_cases.append(_case("thk_carry_ovf", "int.alu.carry_ovf.0", "ppc.inst.carry_ext",
                            _encode_one("addco r6, r4, r5"), exp0=(3 << 32) | 0x6167))
+
+    # OE=1 + Rc=1 (o.) across all carry/subf/unary ops with initial SO=0, CR=0x52345678, XER_bc=0x15:
+    # Verifies NEW XER[SO]=1 is immediately reflected in CR0[SO], CR1..CR7 untouched, XER[bc] untouched!
+    for mnem, is_unary, ppc_only, a, b, init_ca, exp_res, exp_ca in [
+        ("addco.",   False, False, 0x7fffffff, 0x00000001, 0, 0x80000000, 0),
+        ("addeo.",   False, False, 0x7fffffff, 0x00000000, 1, 0x80000000, 0),
+        ("addzeo.",  True,  False, 0x7fffffff, 0x00000000, 1, 0x80000000, 0),
+        ("addmeo.",  True,  False, 0x80000000, 0x00000000, 0, 0x7fffffff, 1),
+        ("subfco.",  False, False, 0x00000001, 0x80000000, 0, 0x7fffffff, 1),
+        ("subfeo.",  False, False, 0x00000000, 0x80000000, 0, 0x7fffffff, 1),
+        ("subfzeo.", True,  False, 0x80000000, 0x00000000, 1, 0x80000000, 0),
+        ("subfmeo.", True,  False, 0x7fffffff, 0x00000000, 0, 0x7fffffff, 1),
+        ("subfo.",   False, True,  0x00000001, 0x80000000, 1, 0x7fffffff, 1),
+    ]:
+        tname = f"thk_ovfrc_{mnem.rstrip('.')}"
+        ins = f"{mnem} r6, r4" if is_unary else f"{mnem} r6, r4, r5"
+        op = _encode_one(ins)
+        init_xer = (init_ca << 29) | 0x15  # SO=0, OV=0, CA=init_ca, bc=0x15
+        sb.add_thunk(tname, [
+            "\tlwz\tr4, 4(r3)", "\tlwz\tr5, 12(r3)",
+            "\tld32\tr0, 0x52345678", "\tmtcrf\t0xff, r0",
+            f"\tld32\tr0, 0x{init_xer:08x}", "\tmtxer\tr0",
+            f"\t{ins}",
+            "\tmfcr\tr7", "\tmfxer\tr8",
+            "\tli\tr0, 0", "\tmtxer\tr0",
+            "\txor\tr7, r7, r8",
+            "\tstw\tr7, 24(r3)", "\tstw\tr6, 28(r3)", "\tblr",
+        ])
+        exp_cr = (_ppc_cr0_for(exp_res, so=1) << 28) | 0x02345678
+        exp_xer = 0xc0000015 | (exp_ca << 29)  # SO=1, OV=1, CA=exp_ca, bc=0x15
+        spec_id = "ppc.inst.add_sub" if ppc_only else "ppc.inst.carry_ext"
+        tgt_list = ovf_ppc_cases if ppc_only else ovf_cases
+        cid_pfx = "int.alu.ovf" if ppc_only else "int.alu.carry_ovf"
+        tgt_list.append(_case(
+            tname, f"{cid_pfx}.{mnem.rstrip('.')}", spec_id, op,
+            in0=a, in1=b, exp0=((exp_cr ^ exp_xer) << 32) | exp_res,
+        ))
     sb.add_group("int.ovf", CAP_PPC_BASE, 0, 0, ovf_cases)
     sb.add_group("int.ovf_ppc", CAP_PPC_BASE | CAP_PPC_ISA, 0, 0, ovf_ppc_cases)
 
@@ -2162,6 +2276,17 @@ def build_ppc_suite(seed: int = 0x6010750) -> tuple[str, dict]:
     ])
     crext_cases.append(_case("thk_cr_crnand", "int.cr.logic.crnand", "ppc.inst.cr_ops",
                              _encode_one("crnand 16, 8, 12"), exp0=0xe))
+    sb.add_thunk("thk_cr32_crnand", [
+        "\tlwz\tr4, 4(r3)", "\tlwz\tr5, 12(r3)",
+        "\tmtcrf\t0xff, r4", "\tcrnand\t31, 0, 1", "\tmfcr\tr6",
+        "\tmtcrf\t0xff, r5", "\tcrnand\t31, 0, 1", "\tmfcr\tr7",
+        "\tstw\tr6, 24(r3)", "\tstw\tr7, 28(r3)", "\tblr",
+    ])
+    for pidx, (p0, p1) in enumerate([(0x00000000, 0x55555555), (0xaaaaaaaa, 0xffffffff)]):
+        e0 = (p0 & 0xfffffffe) | (1 - (((p0 >> 31) & 1) & ((p0 >> 30) & 1)))
+        e1 = (p1 & 0xfffffffe) | (1 - (((p1 >> 31) & 1) & ((p1 >> 30) & 1)))
+        crext_cases.append(_case("thk_cr32_crnand", f"int.cr.logic.crnand_cr32.{pidx}", "ppc.inst.cr_ops",
+                                 _encode_one("crnand 31, 0, 1"), in0=p0, in1=p1, exp0=(e0 << 32) | e1))
 
     sb.add_thunk("thk_mcrxr", [
         "\tld32\tr4, 0xa0000000", "\tmtxer\tr4",
