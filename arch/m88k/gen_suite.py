@@ -1498,12 +1498,20 @@ def build_m88k_suite(seed: int = 0x88100110) -> tuple[str, dict]:
                             0xfc000000, exp0=5, exp_trap=OG_TRAP_ILLEGAL))
     sb.add_group("trap.core", CAP_M88K_BASE | CAP_M88K_FPU | CAP_M88K_TRAPS, 0, 0, trap_cases)
 
-    # Cross-generation guard: MC88110-only instructions MUST trap Unimplemented Opcode (vec 5) on MC88100!
-    sb.add_group("guard.no_88110", CAP_M88K_BASE | CAP_M88K_TRAPS, CAP_M88K_88110, 0, [
-        _case("thk_88110_mulu_d", "guard.no_88110.mulu_d", "m88k.behav.gen_guard",
-              _encode_one("mulu.d r6, r3, r4"), in0=3, in1=4, exp0=5, exp_trap=OG_TRAP_ILLEGAL),
+    # Cross-generation guard: the MC88100 doesn't decode bits 9 and 8 of MUL (MC88100 UM 2nd ed.,
+    # page 3-73), so the MC88110-only MULU.D and MULS execute as MUL there: no trap, and MULU.D
+    # only writes rD, not rD+1.
+    sb.add_thunk("thk_88100_mulu_d", [
+        "\tld\tr3, r2, 4", "\tld\tr4, r2, 12",
+        "\tor\tr7, r0, 0x55",
+        "\tmulu.d\tr6, r3, r4",
+        "\tst\tr6, r2, 24", "\tst\tr7, r2, 28", "\tjmp\tr1",
+    ])
+    sb.add_group("guard.no_88110", CAP_M88K_BASE | CAP_M88K_FPU, CAP_M88K_88110, 0, [
+        _case("thk_88100_mulu_d", "guard.no_88110.mulu_d", "m88k.behav.gen_guard",
+              _encode_one("mulu.d r6, r3, r4"), in0=0x10000001, in1=0x10, exp0=0x0000001000000055),
         _case("thk_88110_muls", "guard.no_88110.muls", "m88k.behav.gen_guard",
-              _encode_one("muls r5, r3, r4"), in0=3, in1=4, exp0=5, exp_trap=OG_TRAP_ILLEGAL),
+              _encode_one("muls r5, r3, r4"), in0=0xfffffff9, in1=6, exp0=(-42) & MASK32),
     ])
 
     # 11. MC88110 FP extensions (fcvt.sd / fcvt.ds)

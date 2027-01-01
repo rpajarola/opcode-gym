@@ -128,11 +128,9 @@ def run_m88k(gxemul: str, check_known: bool) -> int:
     if not os.path.exists(gxemul):
         print(f"(gxemul not found at {gxemul}, skipping)")
         return 0
-    # Known genuine gxemul MC88100 leak: MULU.D and MULS (MC88110-only) execute on 88100 instead of trapping vec 5
-    gx_88100_known = {"guard.no_88110.mulu_d", "guard.no_88110.muls"}
     for label, extra_args, elf, known, req_c, forb_c in [
-        ("gxemul testm88k (MC88100 + traps)", ["-E", "testm88k", "-C", "88100"], "opcode-gym-m88k-gxemul.elf", gx_88100_known, 0x83, 0x04),
-        ("gxemul mvme187 (MVME BUG + traps)", ["-E", "mvme88k", "-e", "mvme187"], "opcode-gym-m88k-mvme.elf", gx_88100_known, 0x83, 0x04),
+        ("gxemul testm88k (MC88100 + traps)", ["-E", "testm88k", "-C", "88100"], "opcode-gym-m88k-gxemul.elf", set(), 0x83, 0x04),
+        ("gxemul mvme187 (MVME BUG + traps)", ["-E", "mvme88k", "-e", "mvme187"], "opcode-gym-m88k-mvme.elf", set(), 0x83, 0x04),
         ("gxemul testm88k (MC88110 + traps)", ["-E", "testm88k", "-C", "88110"], "opcode-gym-m88k-gxemul.elf", set(), 0x87, 0x00),
     ]:
         ok, out = run_cmd(label, [gxemul, "-q"] + extra_args + [os.path.join(bdir, elf)])
