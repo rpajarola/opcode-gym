@@ -41,6 +41,7 @@ CREGS.update({
     "dmt1": 11, "dmd1": 12, "dma1": 13,
     "dmt2": 14, "dmd2": 15, "dma2": 16, "srx": 16,
     "sr0": 17, "sr1": 18, "sr2": 19, "sr3": 20,
+    "dlar": 50,  # MC88110 data access fault logical address
 })
 
 FCREGS = {f"fcr{i}": i for i in range(64)}

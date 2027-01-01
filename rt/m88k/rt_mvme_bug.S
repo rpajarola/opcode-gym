@@ -243,7 +243,14 @@ mvme_trap_common:
 	or	r2, r2, 0x1000
 	st	r2, r4, 20
 .Lmv_no_dslot:
+	/* addr = DMA0 (88100) or DLAR (88110) */
+	ldcr	r2, pid
+	extu	r2, r2, 8<8>			/* r2 = ARN (0=88100, 1=88110) */
+	bcnd	ne0, r2, 1f
 	ldcr	r6, dma0
+	br	2f
+1:	ldcr	r6, dlar
+2:
 	st	r0, r4, 32
 	st	r6, r4, 36
 	ldcr	r6, epsr
@@ -261,10 +268,11 @@ mvme_trap_common:
 	stcr	r6, exip
 	or	r7, r6, 2
 	stcr	r7, snip
+	bcnd	ne0, r2, 3f			/* 88110: no cr6 */
 	addu	r7, r6, 4
 	or	r7, r7, 2
 	stcr	r7, sfip
-	rte
+3:	rte
 
 mvme_trap_fatal:
 	br	mvme_trap_fatal
